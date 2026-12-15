@@ -3,7 +3,7 @@ import { supabase } from '../supabase';
 import { TrendingUp, Users, Calendar, Search, X, Filter, Edit, Check, Printer, FileText, Tag } from 'lucide-react';
 import './DashboardPage.css';
 import { format, parseISO, isWithinInterval, startOfDay, endOfDay, isToday, isThisWeek } from 'date-fns';
-import { useAuth } from '../AuthContext';
+import { useAuth } from '../auth';
 import logoImg from '../../assets/with-text-logo.png';
 import { jsPDF } from 'jspdf';
 import html2canvas from 'html2canvas';
@@ -261,7 +261,7 @@ export default function DashboardPage() {
 
       return passesDate && passesService && passesSearch;
     });
-  }, [allOrders, dateFilterType, filterMonth, filterStartDate, filterEndDate, serviceFilter, searchQuery]);
+  }, [allOrders, dateFilterType, filterMonth, filterStartDate, filterEndDate, serviceFilter, searchQuery, servicesList]);
 
   // Calculate stats based on filters
   const totalRevenue = filteredOrders.reduce((sum, order) => {
@@ -558,7 +558,7 @@ export default function DashboardPage() {
         if (selectedOrder.order_date) {
           orderDate = format(parseISO(selectedOrder.order_date), 'MMMM dd, yyyy - hh:mm a');
         }
-      } catch (e) {
+      } catch {
         orderDate = selectedOrder.order_date || 'N/A';
       }
 
@@ -816,7 +816,7 @@ export default function DashboardPage() {
   const directDelete = async () => {
     setIsDeleting(true);
     try {
-      const { data, error } = await supabase.rpc('admin_delete_order', {
+      const { error } = await supabase.rpc('admin_delete_order', {
         p_order_id: selectedOrder.id
       });
       if (error) throw error;
@@ -860,7 +860,7 @@ export default function DashboardPage() {
     if (!otpInput) return;
     setIsOtpSubmitting(true);
     try {
-      const { data, error } = await supabase.rpc('delete_order_with_otp', {
+      const { error } = await supabase.rpc('delete_order_with_otp', {
         p_order_id: selectedOrder.id,
         p_otp_code: otpInput
       });

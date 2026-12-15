@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useAuth } from '../AuthContext';
+import { useAuth } from '../auth';
 import { LogIn } from 'lucide-react';
 import logoImg from '../../assets/logo-white-bg.png'; // Better for dark backgrounds
 import './LoginPage.css';

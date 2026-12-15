@@ -1,10 +1,9 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { supabase } from '../supabase';
 import { 
-  Briefcase, Plus, Search, Filter, Download, Calendar, 
-  CheckCircle2, Clock, AlertCircle, HelpCircle, XCircle, 
-  X, Stethoscope, Phone, Building2, ChevronRight, UserCheck, 
-  Eye, RefreshCw, FileText, Check, Settings
+  Briefcase, Plus, Search, Download, CheckCircle2, Clock, AlertCircle, HelpCircle, XCircle,
+  X, Stethoscope, Phone, Building2, UserCheck,
+  Eye, RefreshCw, FileText, Check
 } from 'lucide-react';
 import { format, parseISO, isToday, isBefore, startOfDay } from 'date-fns';
 import './MarketingPage.css';
@@ -99,11 +98,7 @@ export default function MarketingPage() {
 
   const [formData, setFormData] = useState(initialForm);
 
-  useEffect(() => {
-    fetchInitialData();
-  }, []);
-
-  async function fetchInitialData() {
+  const fetchInitialData = useCallback(async () => {
     setIsLoading(true);
     try {
       // 1. Fetch Visits
@@ -146,8 +141,8 @@ export default function MarketingPage() {
       if (employeesData) {
         setEmployees(employeesData);
         // Default rep if available
-        if (employeesData.length > 0 && !formData.representative_name) {
-          setFormData(prev => ({ ...prev, representative_name: employeesData[0].name }));
+        if (employeesData.length > 0) {
+          setFormData(prev => prev.representative_name ? prev : ({ ...prev, representative_name: employeesData[0].name }));
         }
       }
     } catch (err) {
@@ -155,7 +150,11 @@ export default function MarketingPage() {
     } finally {
       setIsLoading(false);
     }
-  }
+  }, []);
+
+  useEffect(() => {
+    fetchInitialData();
+  }, [fetchInitialData]);
 
   // Handle doctor selection in modal
   function handleDoctorSelect(docId) {
@@ -342,7 +341,7 @@ export default function MarketingPage() {
           const fDate = parseISO(v.next_follow_up_date);
           if (isToday(fDate)) followUpsDueToday++;
           else if (isBefore(fDate, today) && v.status !== 'Onboarded') followUpsOverdue++;
-        } catch (_) {}
+        } catch {}
       }
     });
 
@@ -379,7 +378,7 @@ export default function MarketingPage() {
         try {
           const fDate = parseISO(v.next_follow_up_date);
           matchesOverdue = isToday(fDate) || isBefore(fDate, today);
-        } catch (_) {
+        } catch {
           matchesOverdue = false;
         }
       }
@@ -693,7 +692,7 @@ export default function MarketingPage() {
                   if (v.next_follow_up_date) {
                     try {
                       isFollowUpOverdue = isBefore(parseISO(v.next_follow_up_date), startOfDay(new Date())) && v.status !== 'Onboarded';
-                    } catch (_) {}
+                    } catch {}
                   }
 
                   return (

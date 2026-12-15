@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { supabase } from '../supabase';
 import { TrendingUp, TrendingDown, DollarSign, Calendar, Plus, X, Edit, Users, Award, Tag, Printer, FileText, Download, Search, Briefcase, UserCheck, CreditCard, Clock } from 'lucide-react';
 import { 
@@ -21,6 +21,8 @@ import html2canvas from 'html2canvas';
 import logoImg from '../../assets/with-text-logo.png';
 import './ExpensesPage.css';
 
+const EXPENSE_CATEGORIES = ['Utilities', 'Salaries', 'Admin Expense', 'Maintenance', 'Disposables', 'Subscriptions', 'Inventory'];
+
 export default function ExpensesPage() {
   const [allOrders, setAllOrders] = useState([]);
   const [allExpenses, setAllExpenses] = useState([]);
@@ -38,7 +40,6 @@ export default function ExpensesPage() {
   const [filterMonth, setFilterMonth] = useState(format(new Date(), 'yyyy-MM'));
   const [filterCategory, setFilterCategory] = useState('All');
 
-  const EXPENSE_CATEGORIES = ['Utilities', 'Salaries', 'Admin Expense', 'Maintenance', 'Disposables', 'Subscriptions', 'Inventory'];
   const allAvailableCategories = useMemo(() => {
     const categoriesFromData = allExpenses.map(e => e.category);
     return Array.from(new Set([...EXPENSE_CATEGORIES, ...categoriesFromData])).filter(Boolean);
@@ -127,7 +128,7 @@ export default function ExpensesPage() {
   }
 
   // Filter Helper
-  const passesDateFilter = (dateStr) => {
+  const passesDateFilter = useCallback((dateStr) => {
     if (dateFilterType === 'all') return true;
 
     const date = parseISO(dateStr);
@@ -138,17 +139,17 @@ export default function ExpensesPage() {
       return format(date, 'yyyy-MM') === filterMonth;
     }
     return true;
-  };
+  }, [dateFilterType, filterMonth]);
 
   // Filtered Data
-  const filteredOrders = useMemo(() => allOrders.filter(o => passesDateFilter(o.order_date)), [allOrders, dateFilterType, filterMonth]);
+  const filteredOrders = useMemo(() => allOrders.filter(o => passesDateFilter(o.order_date)), [allOrders, passesDateFilter]);
   const filteredExpenses = useMemo(() => {
     return allExpenses.filter(e => {
       const passDate = passesDateFilter(e.expense_date);
       const passCategory = filterCategory === 'All' ? true : e.category === filterCategory;
       return passDate && passCategory;
     });
-  }, [allExpenses, dateFilterType, filterMonth, filterCategory]);
+  }, [allExpenses, passesDateFilter, filterCategory]);
 
   // Calculations
   const totalRevenue = filteredOrders.reduce((sum, order) => sum + Number(order.final_total_pkr), 0);
@@ -182,7 +183,7 @@ export default function ExpensesPage() {
       const passDate = passesDateFilter(e.expense_date);
       return passDate && (e.category === 'Salaries' || e.category === 'Salary');
     });
-  }, [allExpenses, dateFilterType, filterMonth]);
+  }, [allExpenses, passesDateFilter]);
 
   const totalSalaryDisbursed = filteredSalaryExpenses.reduce((sum, e) => sum + Number(e.amount_pkr || 0), 0);
 

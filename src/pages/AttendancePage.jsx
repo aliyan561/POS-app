@@ -1,8 +1,8 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../supabase';
-import { ClipboardCheck, Calendar, Clock, AlertCircle, Download } from 'lucide-react';
+import { ClipboardCheck, Clock, AlertCircle, Download } from 'lucide-react';
 import { format, parseISO, startOfMonth, endOfMonth, getDaysInMonth } from 'date-fns';
-import { useAuth } from '../AuthContext';
+import { useAuth } from '../auth';
 import './AttendancePage.css';
 
 export default function AttendancePage() {
@@ -28,15 +28,11 @@ export default function AttendancePage() {
   const [expandedSalaryEmpId, setExpandedSalaryEmpId] = useState(null);
   const [hoveredPenalty, setHoveredPenalty] = useState(null);
 
-  useEffect(() => {
-    fetchData();
-  }, [viewMode, filterDate, filterMonth]);
-
-  async function fetchData() {
+  const fetchData = useCallback(async () => {
     setIsLoading(true);
     
     // Fetch all employees
-    const { data: empData, error: empError } = await supabase
+    const { data: empData } = await supabase
       .from('employees')
       .select('*')
       .order('name');
@@ -84,7 +80,11 @@ export default function AttendancePage() {
     }
     
     setIsLoading(false);
-  }
+  }, [viewMode, filterDate, filterMonth]);
+
+  useEffect(() => {
+    fetchData();
+  }, [fetchData]);
 
   const handleClockIn = async (emp) => {
     const confirmMsg = `Clock in ${emp.name} right now? \nTime will be recorded for late calculations.`;
@@ -107,7 +107,7 @@ export default function AttendancePage() {
       }
     }
 
-    const { data, error } = await supabase.from('attendance').insert([{
+    const { error } = await supabase.from('attendance').insert([{
       employee_id: emp.id,
       date: filterDate,
       hours_worked: 0, // 0 means clocked in but not checked out yet

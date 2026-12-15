@@ -3,7 +3,7 @@ import { supabase } from '../supabase';
 import { Plus, Minus, Trash2, Printer, Edit2, X, ChevronRight, Search, CreditCard, Banknote, Tag } from 'lucide-react';
 import './PosPage.css';
 import logoImg from '../../assets/with-text-logo.png';
-import { useAuth } from '../AuthContext';
+import { useAuth } from '../auth';
 import PatientLabel from '../components/PatientLabel';
 
 export default function PosPage() {

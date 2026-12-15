@@ -13,7 +13,7 @@ import InventoryPage from './pages/InventoryPage';
 import ReferredByPage from './pages/ReferredByPage';
 import MarketingPage from './pages/MarketingPage';
 import logo from '../assets/logo-transparent-bg.png';
-import { useAuth } from './AuthContext';
+import { useAuth } from './auth';
 
 function AdminNotifications() {
   const [requests, setRequests] = useState([]);
@@ -24,7 +24,7 @@ function AdminNotifications() {
     
     const subscription = supabase
       .channel('public:deletion_requests')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'deletion_requests' }, payload => {
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'deletion_requests' }, () => {
         fetchRequests();
       })
       .subscribe();
@@ -35,7 +35,7 @@ function AdminNotifications() {
   }, []);
 
   const fetchRequests = async () => {
-    const { data, error } = await supabase
+    const { data } = await supabase
       .from('deletion_requests')
       .select('*')
       .eq('is_used', false)

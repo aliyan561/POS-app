@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../supabase';
 import { Plus, X, Clock, DollarSign, UserRound, Edit, AlertCircle, Printer, Download, Table, LayoutGrid, ChevronLeft } from 'lucide-react';
 import { startOfMonth, endOfMonth, format, getDaysInMonth, parseISO } from 'date-fns';
@@ -44,26 +44,9 @@ export default function EmployeesPage() {
   const [advanceValue, setAdvanceValue] = useState('0');
   const [isSavingAdvance, setIsSavingAdvance] = useState(false);
 
-  // Print state
-  const [isPrinting, setIsPrinting] = useState(false);
-
   useEffect(() => {
     fetchEmployees();
   }, []);
-
-  // Fetch payroll attendance when payroll table view is active or month changes
-  useEffect(() => {
-    if (viewMode === 'payroll-table') {
-      fetchPayrollAttendance();
-    }
-  }, [viewMode, payrollMonth]);
-
-  // Fetch detail attendance when detail modal month changes
-  useEffect(() => {
-    if (isDetailOpen && selectedEmployee) {
-      fetchDetailAttendance(selectedEmployee.id);
-    }
-  }, [detailMonth, isDetailOpen, selectedEmployee]);
 
   async function fetchEmployees() {
     setIsLoading(true);
@@ -114,7 +97,7 @@ export default function EmployeesPage() {
     setIsLoading(false);
   }
 
-  async function fetchPayrollAttendance() {
+  const fetchPayrollAttendance = useCallback(async () => {
     setIsPayrollLoading(true);
     const [year, month] = payrollMonth.split('-');
     const dateInMonth = new Date(year, month - 1, 1);
@@ -136,9 +119,9 @@ export default function EmployeesPage() {
       setPayrollAttendance(map);
     }
     setIsPayrollLoading(false);
-  }
+  }, [payrollMonth]);
 
-  async function fetchDetailAttendance(empId) {
+  const fetchDetailAttendance = useCallback(async (empId) => {
     setIsDetailLoading(true);
     const [year, month] = detailMonth.split('-');
     const dateInMonth = new Date(year, month - 1, 1);
@@ -155,7 +138,19 @@ export default function EmployeesPage() {
 
     setDetailAttendance(attData || []);
     setIsDetailLoading(false);
-  }
+  }, [detailMonth]);
+
+  useEffect(() => {
+    if (viewMode === 'payroll-table') {
+      fetchPayrollAttendance();
+    }
+  }, [viewMode, fetchPayrollAttendance]);
+
+  useEffect(() => {
+    if (isDetailOpen && selectedEmployee) {
+      fetchDetailAttendance(selectedEmployee.id);
+    }
+  }, [fetchDetailAttendance, isDetailOpen, selectedEmployee]);
 
   const handleOpenAddModal = () => {
     setModalMode('add');
@@ -272,10 +267,8 @@ export default function EmployeesPage() {
 
   // Print thermal slip
   const handlePrintSlip = async () => {
-    setIsPrinting(true);
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     window.print();
-    setIsPrinting(false);
   };
 
   // Export CSV for detail modal

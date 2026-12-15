@@ -1,16 +1,17 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { supabase } from '../supabase';
-import { Calendar, Filter, BarChart3, PieChart as PieChartIcon, TrendingUp, Award, Zap } from 'lucide-react';
+import { Filter, BarChart3, PieChart as PieChartIcon, TrendingUp, Award, Zap } from 'lucide-react';
 import { 
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer,
   LineChart, Line, Area, AreaChart
 } from 'recharts';
 import { 
   format, parseISO, 
-  isToday, isThisWeek, getHours,
+  getHours,
   getDate, getDaysInMonth
 } from 'date-fns';
 import './AnalyticsPage.css';
+import { analyticsDate, matchesAnalyticsDate, fetchAnalyticsOrders } from '../utils/analytics';
 
 const COLORS = [
   '#6366f1', '#10b981', '#f59e0b', '#ef4444', 
@@ -33,16 +34,16 @@ export default function AnalyticsPage() {
   const [allOrders, setAllOrders] = useState([]);
   const [servicesList, setServicesList] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
   // Filters state
   const [dateFilterType, setDateFilterType] = useState('month'); // all, daily, weekly, weekly-all, month
-  const [filterMonth, setFilterMonth] = useState(format(new Date(), 'yyyy-MM'));
+  const [filterMonth, setFilterMonth] = useState(format(analyticsDate(), 'yyyy-MM'));
   
   const [serviceFilter, setServiceFilter] = useState('all'); // all, compare, or specific service id
   const [metric, setMetric] = useState('revenue'); // revenue, customers
   const [chartType, setChartType] = useState('line'); // bar, line, area
   
-  const [topServicesFilter, setTopServicesFilter] = useState('month'); // week, month
 
   useEffect(() => {
     fetchData();
@@ -51,35 +52,21 @@ export default function AnalyticsPage() {
   async function fetchData() {
     setIsLoading(true);
     
-    // Fetch orders with order_items
-    const { data: ordersData, error: ordersError } = await supabase
-      .from('orders')
-      .select(`
-        id,
-        order_date,
-        final_total_pkr,
-        discount_applied_pkr,
-        patients ( id ),
-        order_items (
-          quantity,
-          service_id,
-          services ( price_pkr )
-        )
-      `)
-      .order('order_date', { ascending: true });
-
-    // Fetch services for dropdown
-    const { data: servicesData } = await supabase
-      .from('services')
-      .select('*')
-      .order('service_name', { ascending: true });
-
-    if (ordersError) console.error("Error fetching analytics data:", ordersError);
-    else if (ordersData) setAllOrders(ordersData);
-
-    if (servicesData) setServicesList(servicesData);
-    
-    setIsLoading(false);
+    setLoadError('');
+    try {
+      const [ordersData, servicesResult] = await Promise.all([
+        fetchAnalyticsOrders(supabase),
+        supabase.from('services').select('*').order('service_name', { ascending: true }),
+      ]);
+      if (servicesResult.error) throw servicesResult.error;
+      setAllOrders(ordersData);
+      setServicesList(servicesResult.data || []);
+    } catch (error) {
+      console.error('Error fetching analytics data:', error);
+      setLoadError('Could not load complete analytics. Please try again.');
+    } finally {
+      setIsLoading(false);
+    }
   }
 
   // Build parent services map for grouping
@@ -99,7 +86,7 @@ export default function AnalyticsPage() {
   }, [servicesList]);
 
   // Get parent category for any service id
-  const getParentCategory = (serviceId) => {
+  const getParentCategory = useCallback((serviceId) => {
     // If it's a parent itself
     if (parentServicesMap[serviceId]) return parentServicesMap[serviceId];
     // If it's a child, find its parent
@@ -108,33 +95,21 @@ export default function AnalyticsPage() {
       return parentServicesMap[service.parent_id];
     }
     return null;
-  };
+  }, [parentServicesMap, servicesList]);
 
   // Filter orders by date
   const filteredOrders = useMemo(() => {
-    return allOrders.filter(order => {
-      const orderDate = parseISO(order.order_date);
-      if (dateFilterType === 'all') return true;
-      if (dateFilterType === 'daily') return isToday(orderDate);
-      if (dateFilterType === 'weekly') return isThisWeek(orderDate);
-      if (dateFilterType === 'weekly-all' && filterMonth) {
-        return format(orderDate, 'yyyy-MM') === filterMonth;
-      }
-      if (dateFilterType === 'month' && filterMonth) {
-        return format(orderDate, 'yyyy-MM') === filterMonth;
-      }
-      return true;
-    });
+    return allOrders.filter(order => matchesAnalyticsDate(order.order_date, dateFilterType, filterMonth));
   }, [allOrders, dateFilterType, filterMonth]);
 
   // Build list of available months from order data
   const availableMonths = useMemo(() => {
     const monthSet = new Set();
     allOrders.forEach(order => {
-      monthSet.add(format(parseISO(order.order_date), 'yyyy-MM'));
+      monthSet.add(format(analyticsDate(order.order_date), 'yyyy-MM'));
     });
     // Also ensure current month is always in the list
-    monthSet.add(format(new Date(), 'yyyy-MM'));
+    monthSet.add(format(analyticsDate(), 'yyyy-MM'));
     
     // Sort descending (newest first)
     return Array.from(monthSet).sort((a, b) => b.localeCompare(a));
@@ -148,7 +123,7 @@ export default function AnalyticsPage() {
 
   // Get last month value
   const lastMonthValue = useMemo(() => {
-    const now = new Date();
+    const now = analyticsDate();
     const lastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
     return format(lastMonth, 'yyyy-MM');
   }, []);
@@ -165,7 +140,7 @@ export default function AnalyticsPage() {
   };
 
   // Get group key for an order based on date filter type
-  const getGroupKey = (orderDate) => {
+  const getGroupKey = useCallback((orderDate) => {
     if (dateFilterType === 'daily') {
       const hour = getHours(orderDate);
       return format(new Date(orderDate).setHours(hour, 0, 0, 0), 'ha');
@@ -180,11 +155,11 @@ export default function AnalyticsPage() {
     } else {
       return format(orderDate, 'MMM dd');
     }
-  };
+  }, [dateFilterType]);
 
   // Pre-generate all expected time slots so line/area charts always have points to connect
   // Returns [{name, sortKey}] for every expected time slot so charts always have points
-  const getEmptySlots = () => {
+  const getEmptySlots = useCallback(() => {
     const slots = [];
     if (dateFilterType === 'weekly-all' && filterMonth) {
       const [year, month] = filterMonth.split('-').map(Number);
@@ -197,7 +172,7 @@ export default function AnalyticsPage() {
       const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
       days.forEach((d, i) => slots.push({ name: d, sortKey: i + 1 }));
     } else if (dateFilterType === 'daily') {
-      for (let h = 6; h <= 23; h++) {
+      for (let h = 0; h <= 23; h++) {
         const isPM = h >= 12;
         let display = h % 12;
         if (display === 0) display = 12;
@@ -212,7 +187,7 @@ export default function AnalyticsPage() {
       }
     }
     return slots;
-  };
+  }, [dateFilterType, filterMonth]);
 
   // ─── STANDARD CHART DATA (all / specific service) ───
   const chartData = useMemo(() => {
@@ -231,7 +206,7 @@ export default function AnalyticsPage() {
     });
 
     filteredOrders.forEach(order => {
-      const orderDate = parseISO(order.order_date);
+      const orderDate = analyticsDate(order.order_date);
       const groupKey = getGroupKey(orderDate);
 
       if (!grouped[groupKey]) {
@@ -312,7 +287,7 @@ export default function AnalyticsPage() {
     }
     
     return result;
-  }, [filteredOrders, dateFilterType, filterMonth, serviceFilter, metric, servicesList]);
+  }, [filteredOrders, dateFilterType, serviceFilter, metric, servicesList, getGroupKey, getEmptySlots]);
 
   // ─── COMPARE SERVICES CHART DATA (multi-line) ───
   const compareChartData = useMemo(() => {
@@ -351,7 +326,7 @@ export default function AnalyticsPage() {
     });
 
     filteredOrders.forEach(order => {
-      const orderDate = parseISO(order.order_date);
+      const orderDate = analyticsDate(order.order_date);
       const groupKey = getGroupKey(orderDate);
 
       if (!grouped[groupKey]) {
@@ -402,14 +377,14 @@ export default function AnalyticsPage() {
     }
 
     return { data: result, serviceKeys };
-  }, [filteredOrders, serviceFilter, dateFilterType, parentServicesMap, servicesList]);
+  }, [filteredOrders, serviceFilter, dateFilterType, parentServicesMap, getParentCategory, getGroupKey, getEmptySlots]);
 
   // ─── BEST DAY & BEST WEEK INSIGHTS ───
   const insights = useMemo(() => {
     // Best Day: find the single calendar day with highest revenue
     const dailyRevenue = {};
     filteredOrders.forEach(order => {
-      const dayKey = format(parseISO(order.order_date), 'yyyy-MM-dd');
+      const dayKey = format(analyticsDate(order.order_date), 'yyyy-MM-dd');
       dailyRevenue[dayKey] = (dailyRevenue[dayKey] || 0) + Number(order.final_total_pkr);
     });
 
@@ -428,7 +403,7 @@ export default function AnalyticsPage() {
     // Best Week: group by week number within the data
     const weeklyRevenue = {};
     filteredOrders.forEach(order => {
-      const orderDate = parseISO(order.order_date);
+      const orderDate = analyticsDate(order.order_date);
       const monthKey = format(orderDate, 'MMM yyyy');
       const day = getDate(orderDate);
       const weekNum = Math.ceil(day / 7);
@@ -510,6 +485,13 @@ export default function AnalyticsPage() {
     );
   }
 
+  if (loadError) {
+    return <div className="page-content" role="alert">
+      <p>{loadError}</p>
+      <button type="button" className="btn btn-primary" onClick={fetchData}>Retry</button>
+    </div>;
+  }
+
   return (
     <div className="analytics-layout">
       {/* ── Top Header & Unified Timeframe Controls ── */}
@@ -534,7 +516,7 @@ export default function AnalyticsPage() {
               <option value="last-month">📅 Last Month ({formatMonthLabel(lastMonthValue)})</option>
               {availableMonths.map(ym => (
                 <option key={ym} value={ym}>
-                  {formatMonthLabel(ym)}{ym === format(new Date(), 'yyyy-MM') ? ' (Current)' : ''}
+                  {formatMonthLabel(ym)}{ym === format(analyticsDate(), 'yyyy-MM') ? ' (Current)' : ''}
                 </option>
               ))}
             </select>

@@ -1,10 +1,9 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { supabase } from '../supabase';
 import { 
   Package, Plus, Minus, Search, ArrowDownToLine, 
   AlertTriangle, XCircle, CheckCircle2, X, ChevronLeft, 
-  History, DollarSign, Layers, Activity, RotateCcw, 
-  Edit3, Trash2, Info, ArrowUpRight, Tag, HelpCircle, ShieldCheck
+  History, DollarSign, Layers, Edit3, Trash2, Info
 } from 'lucide-react';
 import { format, parseISO } from 'date-fns';
 import './InventoryPage.css';
@@ -59,19 +58,15 @@ export default function InventoryPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [toastMessage, setToastMessage] = useState(null);
 
-  const showToast = (message, type = 'success') => {
+  const showToast = useCallback((message, type = 'success') => {
     setToastMessage({ message, type });
     setTimeout(() => {
       setToastMessage(null);
     }, 4000);
-  };
-
-  useEffect(() => {
-    fetchInventory();
   }, []);
 
   // Fetch all inventory items
-  async function fetchInventory() {
+  const fetchInventory = useCallback(async () => {
     setIsLoading(true);
     const { data, error } = await supabase
       .from('inventory_items')
@@ -84,13 +79,14 @@ export default function InventoryPage() {
     } else {
       setInventoryItems(data || []);
       // If an item is currently selected, update its reference
-      if (selectedItem) {
-        const updated = data?.find(i => i.id === selectedItem.id);
-        if (updated) setSelectedItem(updated);
-      }
+      setSelectedItem(current => current ? data?.find(i => i.id === current.id) || current : current);
     }
     setIsLoading(false);
-  }
+  }, [showToast]);
+
+  useEffect(() => {
+    fetchInventory();
+  }, [fetchInventory]);
 
   // Fetch transactions for selected item
   async function fetchItemTransactions(itemId) {
