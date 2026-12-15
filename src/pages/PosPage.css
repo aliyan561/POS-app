@@ -675,3 +675,36 @@
     display: none !important;
   }
 }
+
+.patient-lookup {
+  margin-bottom: 1.25rem;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--border);
+}
+.patient-lookup-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.patient-lookup-controls select { flex: 1 1 140px; width: auto; }
+.patient-lookup-controls input { flex: 2 1 160px; width: auto; min-width: 0; }
+.patient-lookup-controls .btn { display: flex; align-items: center; gap: 0.4rem; }
+.patient-lookup-message { font-size: 0.85rem; margin-top: 0.5rem; }
+.patient-lookup-results { max-height: 240px; overflow-y: auto; margin-top: 0.5rem; }
+.patient-lookup-result {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  width: 100%;
+  padding: 0.75rem;
+  text-align: left;
+  background: var(--surface);
+  color: var(--text-main);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  cursor: pointer;
+  margin-bottom: 0.4rem;
+}
+.patient-lookup-result:hover, .patient-lookup-result:focus-visible { border-color: var(--primary); }
+.patient-lookup-result span { font-size: 0.85rem; }
+.patient-lookup-selected { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.75rem; color: var(--primary); }

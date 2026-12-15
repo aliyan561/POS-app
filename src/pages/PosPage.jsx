@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { supabase } from '../supabase';
 import { Plus, Minus, Trash2, Printer, Edit2, X, ChevronRight, Search, CreditCard, Banknote, Tag } from 'lucide-react';
 import './PosPage.css';
@@ -11,6 +11,13 @@ export default function PosPage() {
   const [services, setServices] = useState([]);
   const [basket, setBasket] = useState([]);
   const [patient, setPatient] = useState({ salutation: '', name: '', phone_number: '', visit_description: '', age: '', gender: '', referred_by: '', hospital: '', department: '', film: false, image: false, report: false, history: '' });
+  const [selectedPatient, setSelectedPatient] = useState(null);
+  const [patientSearchMode, setPatientSearchMode] = useState('mr');
+  const [patientSearch, setPatientSearch] = useState('');
+  const [patientResults, setPatientResults] = useState([]);
+  const [patientSearchMessage, setPatientSearchMessage] = useState('');
+  const [isSearchingPatients, setIsSearchingPatients] = useState(false);
+  const patientSearchRequest = useRef(0);
   const [phoneError, setPhoneError] = useState('');
   const [paidInput, setPaidInput] = useState('');
   const [discountValue, setDiscountValue] = useState('');
@@ -41,6 +48,58 @@ export default function PosPage() {
     fetchServices();
     fetchReferredBySuggestions();
   }, []);
+
+  function clearPatientSearch() {
+    patientSearchRequest.current += 1;
+    setIsSearchingPatients(false);
+    setPatientResults([]);
+    setPatientSearchMessage('');
+  }
+
+  async function searchPatients() {
+    const request = ++patientSearchRequest.current;
+    setPatientResults([]);
+    setPatientSearchMessage('');
+    const value = patientSearch.trim();
+    const mr = value.replace(/^MR[\s-]*/i, '');
+    let phone = value.replace(/[^\d]/g, '');
+    if (phone.startsWith('92') && phone.length === 12) phone = '0' + phone.slice(2);
+    if (patientSearchMode === 'mr' ? !/^\d+$/.test(mr) : !/^03\d{9}$/.test(phone)) {
+      setIsSearchingPatients(false);
+      setPatientSearchMessage(patientSearchMode === 'mr' ? 'Enter a valid MR number, e.g. MR-1001.' : 'Enter a complete mobile number, e.g. 0300-1234567.');
+      return;
+    }
+    setIsSearchingPatients(true);
+    try {
+      let query = supabase.from('patients').select('*');
+      query = patientSearchMode === 'mr'
+        ? query.eq('mr_number', mr)
+        : query.in('phone_number', [phone, phone.slice(0, 4) + '-' + phone.slice(4), '+92' + phone.slice(1), '92' + phone.slice(1)]);
+      const { data, error } = await query.order('mr_number', { ascending: false }).limit(50);
+      if (request !== patientSearchRequest.current) return;
+      if (error) throw error;
+      setPatientResults(data || []);
+      setPatientSearchMessage(data?.length ? 'Select a patient below to load their details.' : 'No patient found. You can enter a new patient below.');
+    } catch {
+      if (request === patientSearchRequest.current) setPatientSearchMessage('Patient search failed. Please try again.');
+    } finally {
+      if (request === patientSearchRequest.current) setIsSearchingPatients(false);
+    }
+  }
+
+  function selectExistingPatient(record) {
+    clearPatientSearch();
+    setSelectedPatient({ id: record.id, mr_number: record.mr_number });
+    let phone = (record.phone_number || '').replace(/\D/g, '');
+    if (phone.startsWith('92') && phone.length === 12) phone = '0' + phone.slice(2);
+    setPatient(current => ({
+      ...current,
+      ...Object.fromEntries(['salutation', 'name', 'age', 'gender', 'referred_by', 'hospital', 'department', 'history'].map(key => [key, record[key] ?? ''])),
+      phone_number: phone.length === 11 ? phone.slice(0, 4) + '-' + phone.slice(4) : record.phone_number || '',
+      visit_description: '', film: false, image: false, report: false,
+    }));
+    setPhoneError('');
+  }
 
   async function fetchReferredBySuggestions() {
     const { data } = await supabase
@@ -87,6 +146,9 @@ export default function PosPage() {
         setOrderSuccess(false);
         setReceiptId(null);
         setPatient({ salutation: '', name: '', phone_number: '', visit_description: '', age: '', gender: '', referred_by: '', hospital: '', department: '', film: false, image: false, report: false, history: '' });
+        setSelectedPatient(null);
+        setPatientSearch('');
+        clearPatientSearch();
         setBasket([]);
         setPaidInput('');
         setDiscountValue('');
@@ -250,9 +312,7 @@ export default function PosPage() {
     setIsSubmitting(true);
 
     try {
-      const { data: patientData, error: patientError } = await supabase
-        .from('patients')
-        .insert([{
+      const patientPayload = {
           salutation: patient.salutation || null,
           name: patient.name,
           phone_number: patient.phone_number,
@@ -266,9 +326,11 @@ export default function PosPage() {
           image: patient.image,
           report: patient.report,
           history: patient.history || null
-        }])
-        .select()
-        .single();
+      };
+      const patientQuery = selectedPatient
+        ? supabase.from('patients').update(patientPayload).eq('id', selectedPatient.id)
+        : supabase.from('patients').insert([patientPayload]);
+      const { data: patientData, error: patientError } = await patientQuery.select().single();
 
       if (patientError) throw patientError;
 
@@ -294,9 +356,9 @@ export default function PosPage() {
 
       const { error: itemsError } = await supabase.from('order_items').insert(orderItems);
       if (itemsError) {
-        // Rollback: delete order and patient to prevent ghost records
+        // Only remove a newly created patient when rolling back this booking.
         await supabase.from('orders').delete().eq('id', orderData.id);
-        await supabase.from('patients').delete().eq('id', patientData.id);
+        if (!selectedPatient) await supabase.from('patients').delete().eq('id', patientData.id);
         throw itemsError;
       }
 
@@ -328,7 +390,7 @@ export default function PosPage() {
                   <p><strong>Customer Slip</strong></p>
                 </div>
                 <div className="receipt-details">
-                  <p><strong>MR #:</strong> {receiptId || 'Pending'}</p>
+                  <p><strong>MR #:</strong> {receiptId || (selectedPatient ? `MR-${selectedPatient.mr_number}` : 'Pending')}</p>
                   <p><strong>Date:</strong> {new Date().toLocaleString()}</p>
                   <p><strong>Patient:</strong> {patient.salutation ? `${patient.salutation} ` : ''}{patient.name || 'N/A'}</p>
                   {(patient.age || patient.gender) && (
@@ -417,7 +479,7 @@ export default function PosPage() {
                   <p><strong>PDC Slip</strong></p>
                 </div>
                 <div className="receipt-details">
-                  <p><strong>MR #:</strong> {receiptId || 'Pending'}</p>
+                  <p><strong>MR #:</strong> {receiptId || (selectedPatient ? `MR-${selectedPatient.mr_number}` : 'Pending')}</p>
                   <p><strong>Date:</strong> {new Date().toLocaleString()}</p>
                   <p><strong>Patient:</strong> {patient.name || 'N/A'}</p>
                   {patient.age && <p><strong>Age:</strong> {patient.age}</p>}
@@ -476,6 +538,32 @@ export default function PosPage() {
         <div className="card mb-4">
           <div className="card-header">PATIENT BOOKING</div>
           <div className="card-body">
+            <div className="patient-lookup">
+              <label className="form-label" htmlFor="patient-search">Find Existing Patient</label>
+              <div className="patient-lookup-controls">
+                <select className="form-control" aria-label="Search patients by" value={patientSearchMode} disabled={isSubmitting} onChange={e => { setPatientSearchMode(e.target.value); clearPatientSearch(); }}>
+                  <option value="mr">MR Number</option>
+                  <option value="mobile">Mobile Number</option>
+                </select>
+                <input id="patient-search" className="form-control" value={patientSearch} disabled={isSubmitting} placeholder={patientSearchMode === 'mr' ? 'e.g. MR-1001' : 'e.g. 0300-1234567'} onChange={e => { setPatientSearch(e.target.value); clearPatientSearch(); }} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); searchPatients(); } }} />
+                <button type="button" className="btn btn-primary" disabled={isSearchingPatients || isSubmitting || !patientSearch.trim()} onClick={searchPatients}><Search size={16} /> {isSearchingPatients ? 'Searching…' : 'Search'}</button>
+              </div>
+              <div role="status" className="patient-lookup-message">{patientSearchMessage}</div>
+              {patientResults.length > 0 && <div className="patient-lookup-results">
+                {patientResults.map(record => <button type="button" key={record.id} disabled={isSubmitting} className="patient-lookup-result" onClick={() => selectExistingPatient(record)}>
+                  <strong>{record.salutation} {record.name}</strong>
+                  <span>MR-{record.mr_number} · {record.phone_number || 'No mobile number'}{record.age != null ? ` · Age ${record.age}` : ''}{record.gender ? ` · ${record.gender}` : ''}</span>
+                </button>)}
+              </div>}
+              {selectedPatient && <div className="patient-lookup-selected">
+                <span>Existing patient · <strong>MR-{selectedPatient.mr_number}</strong></span>
+                <button type="button" className="btn btn-outline" disabled={isSubmitting} onClick={() => {
+                  setSelectedPatient(null);
+                  setPatient(current => Object.fromEntries(Object.keys(current).map(key => [key, ['film', 'image', 'report'].includes(key) ? false : ''])));
+                  setPhoneError(''); setPatientSearch(''); clearPatientSearch();
+                }}>New Patient</button>
+              </div>}
+            </div>
             <div className="form-group" style={{ display: 'flex', gap: '1rem' }}>
               <div style={{ flex: '0 0 120px' }}>
                 <label className="form-label">Salutation</label>
@@ -1019,7 +1107,7 @@ export default function PosPage() {
       {/* Hidden Print Label */}
       {labelPrintMode && (
         <PatientLabel
-          mrNumber={receiptId}
+          mrNumber={receiptId || (selectedPatient ? `MR-${selectedPatient.mr_number}` : null)}
           name={`${patient.salutation ? `${patient.salutation} ` : ''}${patient.name || ''}`}
           date={new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}
           tests={basket.map(item => item.service_name).join(', ')}
