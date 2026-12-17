@@ -708,3 +708,27 @@
 .patient-lookup-result:hover, .patient-lookup-result:focus-visible { border-color: var(--primary); }
 .patient-lookup-result span { font-size: 0.85rem; }
 .patient-lookup-selected { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.75rem; color: var(--primary); }
+
+.pos-right-col { overflow-y: auto; }
+.basket-item { flex-wrap: wrap; gap: 0.5rem; }
+.basket-item .item-info { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.test-discount { width: 100%; font-size: 0.85rem; }
+.test-discount .summary-row { align-items: center; gap: 0.4rem; }
+.test-discount .form-control { padding: 0.45rem; font-size: inherit; }
+.test-discount select.form-control { width: 55px; margin-left: auto; }
+.test-discount input[type="number"] { width: 75px; }
+.test-discount small { display: block; color: var(--danger); }
+.pos-layout .modal-content { max-height: 95vh; overflow-y: auto; }
+
+.pos-middle-col { overflow-y: auto; }
+.pos-middle-col > .card { flex-shrink: 0; }
+.pos-middle-col > .flex-1 { min-height: 300px; }
+.booking-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.6rem; }
+.booking-switch { display: flex; border-radius: var(--radius-sm); padding: 3px; background: var(--primary-light); }
+.booking-switch button { color: var(--primary); background: transparent; padding: 0.5rem 0.75rem; font-weight: 600; border-radius: var(--radius-sm); }
+.booking-switch button[aria-pressed="true"] { background: var(--primary); color: white; }
+.collection-time { background: var(--primary-light); padding: 1rem; }
+.collection-time > div { display: flex; gap: 0.4rem; }
+.collection-time input { min-width: 0; padding: 0.5rem; }
+.collection-time .btn { padding: 0.5rem; }
+.collection-time small { display: block; margin-top: 0.4rem; color: var(--text-muted); }

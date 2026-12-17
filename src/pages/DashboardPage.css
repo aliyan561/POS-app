@@ -933,3 +933,12 @@
 .payment-history h4 {
   margin-bottom: 0.5rem;
 }
+
+.lab-summary {
+  font-size: 0.85rem;
+  color: var(--text-main);
+  white-space: normal;
+  line-height: 1.5;
+}
+
+.lab-summary strong { color: var(--primary); }

@@ -8,7 +8,7 @@ A full-stack, responsive Point of Sale (POS) and Clinic Management System built 
 - **Automated Receipt Printing**: Custom `@media print` layouts optimized for 80mm thermal printers, featuring reliable timing logic to prevent blank prints.
 - **Role-Based Access Control (RBAC)**: Secure routing and UI elements restricted by user role (Admin vs Receptionist) using Supabase Auth.
 - **Real-time Dashboard Analytics**: Advanced data visualization for admins, including revenue tracking, daily/weekly/monthly/custom date filtering, and service-specific breakdowns.
-- **Service Management**: Easily add, edit, or categorize medical tests and services directly from the UI (Admin only).
+- **Service Management**: Easily add, edit, or categorize medical tests and services directly from the UI. Admins manage the catalogue and receptionists can add lab tests.
 - **Transaction Safety**: Frontend rollback implementations to prevent ghost records if network connections drop during multi-table insertions.
 
 ## 🛠️ Tech Stack
@@ -66,3 +66,11 @@ Run `supabase_balance_payments_migration.sql` once in the Supabase SQL Editor af
 later balance payments separately, so the daily closing uses the date money was
 received. Until this migration is applied, the dashboard shows the existing
 closing calculation and disables balance collection.
+
+### Lab bookings
+
+Run `supabase_lab_services_migration.sql` in the Supabase SQL Editor before deploying, even if the earlier per-test draft was installed. The migration keeps existing data. Old reporting deadlines are not sample collection times and are never copied into the new field. The insert policy uses existing Supabase table grants and row-level security.
+
+1. Under Patient Booking, choose **Lab Services**. Admins and receptionists can save a reusable test with its name and price. Select a saved test to book it. Switching to **Normal Services** keeps the same patient and basket.
+2. With a lab test in the basket, enter when the sample was received in Karachi or press **Now**. This is required once per visit and saved on the order. Test discounts apply per unit before any extra basket discount.
+3. **Dashboard → Lab Bookings** includes mixed visits. The order total includes all services. The timeframe applies to the booking date. Sample receipt time appears separately on the dashboard and both slips.

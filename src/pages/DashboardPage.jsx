@@ -1,3 +1,4 @@
+import { discountDetails, sampleDetails } from '../utils/lab';
 import { useState, useEffect, useMemo, Fragment } from 'react';
 import { supabase } from '../supabase';
 import { TrendingUp, Users, Calendar, Search, X, Filter, Edit, Check, Printer, FileText, Tag } from 'lucide-react';
@@ -104,6 +105,7 @@ export default function DashboardPage() {
   const [filterStartDate, setFilterStartDate] = useState('');
   const [filterEndDate, setFilterEndDate] = useState('');
   
+  const [labOnly, setLabOnly] = useState(false);
   const [serviceFilter, setServiceFilter] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -159,11 +161,13 @@ export default function DashboardPage() {
     const ordersData = [];
     const pageSize = 500;
     let ordersError = null;
+    let includeSampleTime = true;
     for (let offset = 0; ; offset += pageSize) {
       const { data, error } = await supabase
         .from('orders')
         .select(`
         id,
+        ${includeSampleTime ? 'sample_collected_at,' : ''}
         order_date,
         final_total_pkr,
         paid_amount_pkr,
@@ -198,6 +202,12 @@ export default function DashboardPage() {
         .order('order_date', { ascending: false })
         .order('id', { ascending: false })
         .range(offset, offset + pageSize - 1);
+      // Older installations can still read normal bookings before the lab migration.
+      if (offset === 0 && includeSampleTime && error?.message?.includes('sample_collected_at')) {
+        includeSampleTime = false;
+        offset -= pageSize;
+        continue;
+      }
       if (error) { ordersError = error; break; }
       ordersData.push(...(data || []));
       if (!data || data.length < pageSize) break;
@@ -218,8 +228,23 @@ export default function DashboardPage() {
     setIsLoading(false);
   }
 
+  const labServices = useMemo(() => new Map(servicesList.filter(s => s.is_lab)
+    .map(s => [s.id, s.service_name])), [servicesList]);
+
+  function labSummary(order) {
+    const names = order.order_items.map(item => labServices.get(item.service_id)).filter(Boolean);
+    if (!names.length && !order.sample_collected_at) return null;
+    return (
+      <div className="lab-summary">
+        <strong>{names.join(', ') || 'Lab booking'}</strong>
+        <div>{sampleDetails(order.sample_collected_at) || 'Sample time not recorded'}</div>
+      </div>
+    );
+  }
+
   const filteredOrders = useMemo(() => {
     return allOrders.filter(order => {
+      if (labOnly && !order.sample_collected_at && !order.order_items.some(item => labServices.has(item.service_id))) return false;
       const orderDate = parseISO(order.order_date);
       
       // 1. Apply Date Filter
@@ -261,7 +286,7 @@ export default function DashboardPage() {
 
       return passesDate && passesService && passesSearch;
     });
-  }, [allOrders, dateFilterType, filterMonth, filterStartDate, filterEndDate, serviceFilter, searchQuery, servicesList]);
+  }, [allOrders, labOnly, labServices, dateFilterType, filterMonth, filterStartDate, filterEndDate, serviceFilter, searchQuery, servicesList]);
 
   // Calculate stats based on filters
   const totalRevenue = filteredOrders.reduce((sum, order) => {
@@ -282,7 +307,7 @@ export default function DashboardPage() {
   const totalPatients = filteredOrders.length;
   const pageCount = Math.max(1, Math.ceil(filteredOrders.length / pageSize));
   const paginatedOrders = filteredOrders.slice((currentPage - 1) * pageSize, currentPage * pageSize);
-  useEffect(() => { setCurrentPage(1); }, [dateFilterType, filterMonth, filterStartDate, filterEndDate, serviceFilter, searchQuery]);
+  useEffect(() => { setCurrentPage(1); }, [labOnly, dateFilterType, filterMonth, filterStartDate, filterEndDate, serviceFilter, searchQuery]);
 
   const handlePatientClick = async (order) => {
     setSelectedOrder(order);
@@ -314,7 +339,7 @@ export default function DashboardPage() {
     const { data, error } = await supabase
       .from('order_items')
       .select(`
-        quantity,
+        *,
         services (
           service_name,
           price_pkr
@@ -574,12 +599,12 @@ export default function DashboardPage() {
         orderItems.forEach((item, idx) => {
           const serviceName = item?.services?.service_name || (typeof item?.services === 'string' ? item.services : 'Diagnostic Service');
           const qty = Number(item?.quantity) || 1;
-          const unitPrice = Number(item?.services?.price_pkr) || 0;
+          const unitPrice = Number(item.unit_price_pkr ?? item?.services?.price_pkr) || 0;
           const lineTotal = unitPrice * qty;
           
           servicesRows += `<tr>
             <td style="padding: 10px 14px; border-bottom: 1px solid #e2e8f0; font-size: 13px;">${idx + 1}</td>
-            <td style="padding: 10px 14px; border-bottom: 1px solid #e2e8f0; font-size: 13px; font-weight: 500;">${escapeHtml(serviceName)}</td>
+            <td style="padding: 10px 14px; border-bottom: 1px solid #e2e8f0; font-size: 13px; font-weight: 500;">${escapeHtml([serviceName, discountDetails(item)].filter(Boolean).join('\n'))}</td>
             <td style="padding: 10px 14px; border-bottom: 1px solid #e2e8f0; text-align: center; font-size: 13px;">${qty}</td>
             <td style="padding: 10px 14px; border-bottom: 1px solid #e2e8f0; text-align: right; font-size: 13px; font-weight: 600;">Rs ${lineTotal.toLocaleString()}</td>
           </tr>`;
@@ -607,6 +632,7 @@ export default function DashboardPage() {
           <p style="font-size: 12px; color: #64748b; margin: 0 0 12px 0; line-height: 1.4;">0314-1117447 &bull; Civil Hospital Road, Off M.A. Jinnah Road, Karachi</p>
           <div style="display: inline-block; background: #eff6ff; border: 1px solid #bfdbfe; padding: 6px 18px; border-radius: 20px; font-size: 12px; color: #1e40af; font-weight: 600;">
             ${receiptId} &nbsp;&bull;&nbsp; ${orderDate}
+            ${selectedOrder.sample_collected_at ? '<br>' + escapeHtml(sampleDetails(selectedOrder.sample_collected_at)) : ''}
           </div>
         </div>
 
@@ -891,6 +917,17 @@ export default function DashboardPage() {
       {/* Top Controls: Advanced Filters */}
       <div className="dashboard-controls-advanced mb-4">
         
+        <div className="filter-group">
+          <span className="filter-label">Bookings</span>
+          <div className="time-filters" role="group" aria-label="Bookings">
+            {[false, true].map(lab => (
+              <button key={String(lab)} className={labOnly === lab ? 'filter-btn active' : 'filter-btn'}
+                aria-pressed={labOnly === lab} onClick={() => { setLabOnly(lab); setServiceFilter(''); }}>
+                {lab ? 'Lab Bookings' : 'All Bookings'}
+              </button>
+            ))}
+          </div>
+        </div>
         {/* Date Filters */}
         <div className="filter-group">
           <label className="filter-label"><Calendar size={14}/> Timeframe</label>
@@ -942,7 +979,7 @@ export default function DashboardPage() {
             style={{ width: '250px' }}
           >
             <option value="">All Services</option>
-            {servicesList.filter(s => !s.parent_id).map(parentService => {
+            {servicesList.filter(s => !s.parent_id && (!labOnly || s.is_lab)).map(parentService => {
               const children = servicesList.filter(s => s.parent_id === parentService.id);
               
               if (children.length > 0) {
@@ -977,7 +1014,7 @@ export default function DashboardPage() {
           </div>
           <div className="stat-details">
             <span className="stat-label">
-              {serviceFilter ? 'Service Revenue' : 'Total Revenue'}
+              {serviceFilter ? 'Service Revenue' : labOnly ? 'Booking totals (including non-lab items)' : 'Total Revenue'}
             </span>
             <span className="stat-value">Rs {totalRevenue.toLocaleString()}</span>
           </div>
@@ -1059,7 +1096,7 @@ export default function DashboardPage() {
       {/* History Table */}
       <div className="card flex-1" style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
         <div className="card-header flex-between">
-          <span>Patient History</span>
+          <span>{labOnly ? 'Lab Bookings' : 'Patient History'}</span>
           
           {/* Search Bar & Refresh */}
           <div className="table-actions">
@@ -1103,7 +1140,7 @@ export default function DashboardPage() {
                       <th>Date</th>
                       <th>MR #</th>
                       <th>Patient Name</th>
-                      <th>Visit Description</th>
+                      <th>{labOnly ? 'Tests and sample time' : 'Visit Description'}</th>
                       <th className="text-right">Order Total</th>
                     </tr>
                   </thead>
@@ -1135,8 +1172,9 @@ export default function DashboardPage() {
                               </div>
                             )}
                           </td>
-                          <td data-label="Visit Description" className="text-muted max-w-xs truncate" title={order.patients?.visit_description}>
-                            {order.patients?.visit_description || '-'}
+                          <td data-label={labOnly ? 'Lab tests' : 'Visit Description'} className="text-muted max-w-xs">
+                            {!labOnly && (order.patients?.visit_description || '-')}
+                            {labSummary(order)}
                           </td>
                           <td data-label="Order Total" className="text-right font-semibold text-primary">
                             Rs {order.final_total_pkr}
@@ -1239,6 +1277,7 @@ export default function DashboardPage() {
                       </span>
                       <span className="patient-card-receipt">{order.patients?.mr_number ? `MR-${order.patients.mr_number}` : `#${order.id.substring(0, 8).toUpperCase()}`}</span>
                     </div>
+                    {labSummary(order)}
                     {order.patients?.visit_description && (
                       <div className="patient-card-desc">{order.patients.visit_description}</div>
                     )}
@@ -1506,6 +1545,7 @@ export default function DashboardPage() {
 
               <div className="services-list">
                 <h4>Services Rendered</h4>
+                {selectedOrder.sample_collected_at && <p>{sampleDetails(selectedOrder.sample_collected_at)}</p>}
                 {isModalLoading ? (
                   <p className="text-muted text-center py-4">Loading services...</p>
                 ) : orderItems.length === 0 ? (
@@ -1515,10 +1555,10 @@ export default function DashboardPage() {
                     {orderItems.map((item, idx) => (
                       <li key={idx} className="item-li">
                         <div className="item-li-info">
-                          <span className="item-li-name">{item.services.service_name}</span>
+                          <span className="item-li-name">{item.services.service_name}<small style={{ display: 'block', whiteSpace: 'pre-line' }}>{discountDetails(item)}</small></span>
                           <span className="item-li-qty">x{item.quantity}</span>
                         </div>
-                        <span className="item-li-price">Rs {item.services.price_pkr * item.quantity}</span>
+                        <span className="item-li-price">Rs {(item.unit_price_pkr ?? item.services.price_pkr) * item.quantity}</span>
                       </li>
                     ))}
                   </ul>
@@ -1626,6 +1666,7 @@ export default function DashboardPage() {
                 <p><strong>Customer Slip</strong></p>
               </div>
               <div className="receipt-details">
+                {selectedOrder.sample_collected_at && <p><strong>{sampleDetails(selectedOrder.sample_collected_at)}</strong></p>}
                 <p><strong>MR #:</strong> {selectedOrder.patients?.mr_number ? `MR-${selectedOrder.patients.mr_number}` : 'N/A'}</p>
                 <p><strong>Date:</strong> {format(parseISO(selectedOrder.order_date), 'MMM dd, yyyy - hh:mm a')}</p>
                 <p><strong>Patient:</strong> {selectedOrder.patients?.name || 'N/A'}</p>
@@ -1650,9 +1691,9 @@ export default function DashboardPage() {
                 <tbody>
                   {orderItems.map((item, idx) => (
                     <tr key={idx}>
-                      <td>{item.services.service_name}</td>
+                      <td>{item.services.service_name}<div style={{ whiteSpace: 'pre-line', fontSize: '12px' }}>{discountDetails(item)}</div></td>
                       <td>{item.quantity}</td>
-                      <td>Rs {item.services.price_pkr * item.quantity}</td>
+                      <td>Rs {(item.unit_price_pkr ?? item.services.price_pkr) * item.quantity}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -1706,6 +1747,7 @@ export default function DashboardPage() {
                 <p><strong>PDC Slip</strong></p>
               </div>
               <div className="receipt-details">
+                {selectedOrder.sample_collected_at && <p><strong>{sampleDetails(selectedOrder.sample_collected_at)}</strong></p>}
                 <p><strong>MR #:</strong> {selectedOrder.patients?.mr_number ? `MR-${selectedOrder.patients.mr_number}` : 'N/A'}</p>
                 <p><strong>Date:</strong> {format(parseISO(selectedOrder.order_date), 'MMM dd, yyyy - hh:mm a')}</p>
                 <p><strong>Patient:</strong> {selectedOrder.patients?.name || 'N/A'}</p>

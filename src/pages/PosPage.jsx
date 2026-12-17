@@ -1,3 +1,5 @@
+import TestDiscount from '../components/TestDiscount';
+import { collectionNow, collectionTimestamp, sampleDetails, discountDetails, unitDiscount } from '../utils/lab';
 import { useState, useEffect, useRef } from 'react';
 import { supabase } from '../supabase';
 import { Plus, Minus, Trash2, Printer, Edit2, X, ChevronRight, Search, CreditCard, Banknote, Tag } from 'lucide-react';
@@ -9,7 +11,15 @@ import PatientLabel from '../components/PatientLabel';
 export default function PosPage() {
   const { role } = useAuth();
   const [services, setServices] = useState([]);
-  const [basket, setBasket] = useState([]);
+  const [basketItems, setBasket] = useState([]);
+  const [labMode, setLabMode] = useState(false);
+  const [collectionTime, setCollectionTime] = useState('');
+  const basket = basketItems.map(item => ({
+    ...item, unit_discount_pkr: item.is_lab ? unitDiscount(item) : 0,
+  }));
+  const hasLab = basket.some(item => item.is_lab);
+  const collectedAt = hasLab ? collectionTimestamp(collectionTime) : null;
+  const validItems = basket.every(item => Number.isFinite(item.unit_discount_pkr)) && (!hasLab || !!collectedAt);
   const [patient, setPatient] = useState({ salutation: '', name: '', phone_number: '', visit_description: '', age: '', gender: '', referred_by: '', hospital: '', department: '', film: false, image: false, report: false, history: '' });
   const [selectedPatient, setSelectedPatient] = useState(null);
   const [patientSearchMode, setPatientSearchMode] = useState('mr');
@@ -35,6 +45,7 @@ export default function PosPage() {
   const [isEditServiceModalOpen, setIsEditServiceModalOpen] = useState(false);
   const [editingService, setEditingService] = useState(null);
   const [serviceForm, setServiceForm] = useState({ service_name: '', price_pkr: '', parent_id: '' });
+  const addingLab = isAddServiceModalOpen && serviceForm.is_lab;
   const [isServiceSubmitting, setIsServiceSubmitting] = useState(false);
 
   // Sub-type Selection Modal State
@@ -89,6 +100,7 @@ export default function PosPage() {
 
   function selectExistingPatient(record) {
     clearPatientSearch();
+    setCollectionTime('');
     setSelectedPatient({ id: record.id, mr_number: record.mr_number });
     let phone = (record.phone_number || '').replace(/\D/g, '');
     if (phone.startsWith('92') && phone.length === 12) phone = '0' + phone.slice(2);
@@ -150,6 +162,8 @@ export default function PosPage() {
         setPatientSearch('');
         clearPatientSearch();
         setBasket([]);
+        setCollectionTime('');
+        setServiceSearch('');
         setPaidInput('');
         setDiscountValue('');
         setDiscountType('amount');
@@ -161,23 +175,24 @@ export default function PosPage() {
     }
   }, [orderSuccess, receiptId]);
 
-  const parentServices = services.filter(s => !s.parent_id);
+  const visibleServices = services.filter(s => !!s.is_lab === labMode);
+  const parentServices = visibleServices.filter(s => !s.parent_id);
 
   const filteredParentServices = parentServices.filter(service => {
     if (!serviceSearch.trim()) return true;
     const query = serviceSearch.toLowerCase();
     if (service.service_name.toLowerCase().includes(query)) return true;
-    const children = services.filter(s => s.parent_id === service.id);
+    const children = visibleServices.filter(s => s.parent_id === service.id);
     return children.some(c => c.service_name.toLowerCase().includes(query));
   });
 
   // When searching, also get matching child services to show directly in grid
   const matchingChildServices = serviceSearch.trim() 
-    ? services.filter(s => s.parent_id && s.service_name.toLowerCase().includes(serviceSearch.toLowerCase()))
+    ? visibleServices.filter(s => s.parent_id && s.service_name.toLowerCase().includes(serviceSearch.toLowerCase()))
     : [];
 
   const handleServiceClick = (service) => {
-    const children = services.filter(s => s.parent_id === service.id);
+    const children = visibleServices.filter(s => s.parent_id === service.id);
     if (children.length > 0) {
       setSelectedParentService(service);
       setSubTypeModalOpen(true);
@@ -214,17 +229,20 @@ export default function PosPage() {
   };
 
   const removeFromBasket = (id) => {
-    setBasket(prev => prev.filter(item => item.id !== id));
+    const next = basketItems.filter(item => item.id !== id);
+    if (!next.some(item => item.is_lab)) setCollectionTime('');
+    setBasket(next);
   };
 
   // Service Management Logic
   const handleAddServiceSubmit = async (e) => {
     e.preventDefault();
-    if (!serviceForm.service_name || !serviceForm.price_pkr) return;
+    if (!serviceForm.service_name.trim() || !serviceForm.price_pkr) return;
     setIsServiceSubmitting(true);
     
     const insertData = {
-      service_name: serviceForm.service_name,
+      service_name: serviceForm.service_name.trim(),
+      ...(addingLab && { is_lab: true }),
       price_pkr: Number(serviceForm.price_pkr),
       parent_id: serviceForm.parent_id || null
     };
@@ -233,9 +251,10 @@ export default function PosPage() {
 
     setIsServiceSubmitting(false);
     if (error) {
-      alert("Failed to add service");
+      alert(addingLab ? 'Failed to add lab service. ' + error.message : 'Failed to add service');
       console.error(error);
     } else {
+      setServiceSearch('');
       setIsAddServiceModalOpen(false);
       setServiceForm({ service_name: '', price_pkr: '', parent_id: '' });
       fetchServices();
@@ -246,7 +265,8 @@ export default function PosPage() {
     e.stopPropagation();
     setEditingService(service);
     setServiceForm({ 
-      service_name: service.service_name, 
+      service_name: service.service_name,
+      is_lab: service.is_lab,
       price_pkr: service.price_pkr,
       parent_id: service.parent_id || ''
     });
@@ -291,9 +311,10 @@ export default function PosPage() {
 
   const subtotal = basket.reduce((sum, item) => sum + (Number(item.price_pkr) * item.quantity), 0);
   const numericDiscount = Number(discountValue) || 0;
-  const discountAmount = discountType === 'percentage' 
-    ? (subtotal * (numericDiscount / 100)) 
-    : numericDiscount;
+  const testDiscount = basket.reduce((sum, item) => sum + (item.unit_discount_pkr || 0) * item.quantity, 0);
+  const remaining = subtotal - testDiscount;
+  const extraDiscount = discountType === 'percentage' ? remaining * numericDiscount / 100 : numericDiscount;
+  const discountAmount = testDiscount ? testDiscount + Math.min(remaining, Math.round(extraDiscount)) : extraDiscount;
   const finalTotal = Math.max(0, Math.round(subtotal - discountAmount));
 
   const paidAmount = paidInput === '' ? finalTotal : Number(paidInput);
@@ -301,7 +322,7 @@ export default function PosPage() {
   const balance = finalTotal - paidAmount;
 
   const handleCheckout = async () => {
-    if (!patient.name || basket.length === 0 || !validPayment) return;
+    if (!patient.name || basket.length === 0 || !validItems || !validPayment) return;
     
     // Validate Phone Number if provided
     if (patient.phone_number && !/^03\d{2}-\d{7}$/.test(patient.phone_number)) {
@@ -338,6 +359,7 @@ export default function PosPage() {
         .from('orders')
         .insert([{
           patient_id: patientData.id,
+          ...(hasLab && { sample_collected_at: collectedAt }),
           discount_applied_pkr: Math.round(discountAmount),
           final_total_pkr: finalTotal,
           paid_amount_pkr: paidAmount,
@@ -351,7 +373,11 @@ export default function PosPage() {
       const orderItems = basket.map(item => ({
         order_id: orderData.id,
         service_id: item.id,
-        quantity: item.quantity
+        quantity: item.quantity,
+        ...(item.is_lab && {
+          unit_price_pkr: Number(item.price_pkr),
+          unit_discount_pkr: item.unit_discount_pkr,
+        }),
       }));
 
       const { error: itemsError } = await supabase.from('order_items').insert(orderItems);
@@ -392,6 +418,7 @@ export default function PosPage() {
                 <div className="receipt-details">
                   <p><strong>MR #:</strong> {receiptId || (selectedPatient ? `MR-${selectedPatient.mr_number}` : 'Pending')}</p>
                   <p><strong>Date:</strong> {new Date().toLocaleString()}</p>
+                  {collectedAt && <p><strong>{sampleDetails(collectedAt)}</strong></p>}
                   <p><strong>Patient:</strong> {patient.salutation ? `${patient.salutation} ` : ''}{patient.name || 'N/A'}</p>
                   {(patient.age || patient.gender) && (
                     <p>
@@ -415,7 +442,7 @@ export default function PosPage() {
                   <tbody>
                     {basket.map((item, idx) => (
                       <tr key={idx}>
-                        <td>{item.service_name}</td>
+                        <td>{item.service_name}<div style={{ whiteSpace: 'pre-line', fontSize: '12px' }}>{discountDetails(item)}</div></td>
                         <td>{item.quantity}</td>
                         <td>Rs {Number(item.price_pkr) * item.quantity}</td>
                       </tr>
@@ -449,7 +476,7 @@ export default function PosPage() {
                 </div>
                 <div className="receipt-totals">
                   <p>Subtotal: <span>Rs {subtotal}</span></p>
-                  <p>Discount: <span>Rs {Math.round(discountAmount)} {discountType === 'percentage' && discountValue ? `(${discountValue}%)` : ''}</span></p>
+                  <p>Discount: <span>Rs {Math.round(discountAmount)} {!testDiscount && discountType === 'percentage' && discountValue ? `(${discountValue}%)` : ''}</span></p>
                   <h3>Total: <span>Rs {finalTotal}</span></h3>
                   <p>Paid: <span>Rs {paidAmount}</span></p>
                   <p>{balance > 0 ? 'Payable (balance due)' : 'Balance due'}: <span>Rs {balance}</span></p>
@@ -481,6 +508,7 @@ export default function PosPage() {
                 <div className="receipt-details">
                   <p><strong>MR #:</strong> {receiptId || (selectedPatient ? `MR-${selectedPatient.mr_number}` : 'Pending')}</p>
                   <p><strong>Date:</strong> {new Date().toLocaleString()}</p>
+                  {collectedAt && <p><strong>{sampleDetails(collectedAt)}</strong></p>}
                   <p><strong>Patient:</strong> {patient.name || 'N/A'}</p>
                   {patient.age && <p><strong>Age:</strong> {patient.age}</p>}
                   {patient.referred_by && <p><strong>Referred by:</strong> {patient.referred_by}</p>}
@@ -536,7 +564,17 @@ export default function PosPage() {
       {/* Column 2: Patient & Services */}
       <div className="pos-middle-col no-print">
         <div className="card mb-4">
-          <div className="card-header">PATIENT BOOKING</div>
+          <div className="card-header booking-header">
+            <span>Patient Booking</span>
+            <div className="booking-switch" role="group" aria-label="Service type">
+              {[false, true].map(lab => (
+                <button key={String(lab)} type="button" aria-pressed={labMode === lab}
+                  onClick={() => { setLabMode(lab); setServiceSearch(''); }}>
+                  {lab ? 'Lab Services' : 'Normal Services'}
+                </button>
+              ))}
+            </div>
+          </div>
           <div className="card-body">
             <div className="patient-lookup">
               <label className="form-label" htmlFor="patient-search">Find Existing Patient</label>
@@ -558,6 +596,7 @@ export default function PosPage() {
               {selectedPatient && <div className="patient-lookup-selected">
                 <span>Existing patient · <strong>MR-{selectedPatient.mr_number}</strong></span>
                 <button type="button" className="btn btn-outline" disabled={isSubmitting} onClick={() => {
+                  setCollectionTime('');
                   setSelectedPatient(null);
                   setPatient(current => Object.fromEntries(Object.keys(current).map(key => [key, ['film', 'image', 'report'].includes(key) ? false : ''])));
                   setPhoneError(''); setPatientSearch(''); clearPatientSearch();
@@ -748,7 +787,7 @@ export default function PosPage() {
                 <input 
                   type="text" 
                   className="form-control" 
-                  placeholder="Search by service name..."
+                  placeholder={labMode ? 'Search by test name...' : 'Search by service name...'}
                   value={serviceSearch}
                   onChange={e => setServiceSearch(e.target.value)}
                   style={{ paddingLeft: '32px' }}
@@ -759,7 +798,17 @@ export default function PosPage() {
         </div>
 
         <div className="card flex-1" style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-          <div className="card-header">Available Services</div>
+          <div className="card-header booking-header">
+            {labMode ? 'Available Lab Services' : 'Available Services'}
+            {labMode && (role === 'admin' || role === 'receptionist') && (
+              <button className="btn btn-primary" onClick={() => {
+                setServiceForm({ service_name: '', price_pkr: '', parent_id: '', is_lab: true });
+                setIsAddServiceModalOpen(true);
+              }}>
+                <Plus size={16} /> Add a Lab Service
+              </button>
+            )}
+          </div>
           <div className="card-body p-0" style={{ overflowY: 'auto' }}>
             {isLoadingServices ? (
               <div className="loading-spinner-container">
@@ -803,7 +852,7 @@ export default function PosPage() {
                   return false;
                 })
                 .map(service => {
-                const hasChildren = services.some(s => s.parent_id === service.id);
+                const hasChildren = visibleServices.some(s => s.parent_id === service.id);
                 return (
                   <button 
                     key={service.id} 
@@ -811,7 +860,7 @@ export default function PosPage() {
                     onClick={() => handleServiceClick(service)}
                   >
                     <div className="service-card-header">
-                      <span className="service-name">{service.service_name}</span>
+                      <span className="service-name">{service.is_lab && 'Lab · '}{service.service_name}</span>
                       {role === 'admin' && (
                         <button className="edit-service-btn" onClick={(e) => openEditModal(service, e)}>
                           <Edit2 size={14} />
@@ -828,8 +877,11 @@ export default function PosPage() {
                   </button>
                 );
               })}
+              {labMode && !filteredParentServices.length && !matchingChildServices.length && (
+                <div className="empty-basket">{serviceSearch ? 'No matching tests.' : 'No lab services yet.'}</div>
+              )}
               {/* Add New Service Button */}
-              {role === 'admin' && (
+              {!labMode && role === 'admin' && (
                 <button 
                   className="service-card add-service-card"
                   onClick={() => {
@@ -872,17 +924,33 @@ export default function PosPage() {
                     <button className="qty-btn" onClick={() => updateQuantity(item.id, 1)}><Plus size={14}/></button>
                     <button className="delete-btn" onClick={() => removeFromBasket(item.id)}><Trash2 size={16}/></button>
                   </div>
+                  {item.is_lab && <TestDiscount item={item} onChange={changes =>
+                    setBasket(prev => prev.map(row => row.id === item.id ? { ...row, ...changes } : row))
+                  } />}
                 </div>
               ))
             )}
           </div>
+          {hasLab && (
+            <div className="collection-time">
+              <label className="form-label" htmlFor="collection-time">Reporting time · Sample received *</label>
+              <div>
+                <input id="collection-time" type="datetime-local" required className="form-control"
+                  value={collectionTime} onChange={e => setCollectionTime(e.target.value)}
+                  aria-invalid={!!collectionTime && !collectedAt} disabled={isSubmitting} />
+                <button className="btn btn-outline" disabled={isSubmitting} onClick={() => setCollectionTime(collectionNow())}>Now</button>
+              </div>
+              <small>{collectionTime && !collectedAt ? 'Enter a valid time in the past or use Now.' : 'One time for all tests in this visit (Karachi).'}</small>
+            </div>
+          )}
           <div className="basket-summary">
             <div className="summary-row">
               <span>Subtotal</span>
               <span>Rs {subtotal}</span>
             </div>
+            {testDiscount > 0 && <div className="summary-row"><span>Test discounts</span><span>− Rs {testDiscount}</span></div>}
             <div className="summary-row discount-row" style={{ alignItems: 'center' }}>
-              <span>Discount</span>
+              <span>{testDiscount ? 'Extra discount' : 'Discount'}</span>
               <div style={{ display: 'flex', gap: '0.5rem', width: '130px' }}>
                 <select 
                   className="form-control" 
@@ -955,7 +1023,7 @@ export default function PosPage() {
             <button
               className="btn btn-primary checkout-btn" 
               onClick={handleCheckout}
-              disabled={isSubmitting || basket.length === 0 || !patient.name || !validPayment}
+              disabled={isSubmitting || basket.length === 0 || !patient.name || !validItems || !validPayment}
             >
               {isSubmitting ? 'Processing...' : (
                 <>
@@ -1001,7 +1069,7 @@ export default function PosPage() {
             </div>
             <div className="modal-body p-0">
               <div className="services-grid" style={{ padding: '1.5rem' }}>
-                {services.filter(s => s.parent_id === selectedParentService.id).map(subService => (
+                {visibleServices.filter(s => s.parent_id === selectedParentService.id).map(subService => (
                   <button 
                     key={subService.id} 
                     className="service-card"
@@ -1032,7 +1100,7 @@ export default function PosPage() {
         }}>
           <div className="modal-content" onClick={e => e.stopPropagation()}>
             <div className="modal-header">
-              <h2>{isAddServiceModalOpen ? 'Add New Service' : 'Edit Service'}</h2>
+              <h2>{addingLab ? 'Add a Lab Service' : isAddServiceModalOpen ? 'Add New Service' : 'Edit Service'}</h2>
               <button 
                 className="close-btn" 
                 onClick={() => {
@@ -1045,7 +1113,7 @@ export default function PosPage() {
             </div>
             <form onSubmit={isAddServiceModalOpen ? handleAddServiceSubmit : handleEditServiceSubmit} className="modal-body">
               <div className="form-group">
-                <label className="form-label">Service Name</label>
+                <label className="form-label">{addingLab ? 'Test name' : 'Service Name'}</label>
                 <input 
                   type="text" 
                   className="form-control" 
@@ -1055,7 +1123,7 @@ export default function PosPage() {
                 />
               </div>
               <div className="form-group">
-                <label className="form-label">Price (PKR)</label>
+                <label className="form-label">{addingLab ? 'Amount (PKR)' : 'Price (PKR)'}</label>
                 <input 
                   type="number" 
                   className="form-control" 
@@ -1065,21 +1133,23 @@ export default function PosPage() {
                   min="0"
                 />
               </div>
-              <div className="form-group">
-                <label className="form-label">Parent Category (Optional)</label>
-                <select 
-                  className="form-control"
-                  value={serviceForm.parent_id}
-                  onChange={e => setServiceForm({...serviceForm, parent_id: e.target.value})}
-                >
-                  <option value="">None (Top Level Service)</option>
-                  {parentServices
-                    .filter(s => !editingService || s.id !== editingService.id)
-                    .map(s => (
-                    <option key={s.id} value={s.id}>{s.service_name}</option>
-                  ))}
-                </select>
-              </div>
+              {!serviceForm.is_lab && (
+                <div className="form-group">
+                  <label className="form-label">Parent Category (Optional)</label>
+                  <select
+                    className="form-control"
+                    value={serviceForm.parent_id}
+                    onChange={e => setServiceForm({...serviceForm, parent_id: e.target.value})}
+                  >
+                    <option value="">None (Top Level Service)</option>
+                    {parentServices
+                      .filter(s => !s.is_lab && (!isEditServiceModalOpen || s.id !== editingService.id))
+                      .map(s => (
+                      <option key={s.id} value={s.id}>{s.service_name}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <div style={{ marginTop: '1.5rem', display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
                 <button 
                   type="button" 
@@ -1096,7 +1166,7 @@ export default function PosPage() {
                   className="btn btn-primary"
                   disabled={isServiceSubmitting}
                 >
-                  {isServiceSubmitting ? 'Saving...' : 'Save Service'}
+                  {isServiceSubmitting ? 'Saving...' : addingLab ? 'Save Lab Service' : 'Save Service'}
                 </button>
               </div>
             </form>
