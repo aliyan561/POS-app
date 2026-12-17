@@ -1340,16 +1340,16 @@ export default function DashboardPage() {
 
       {/* Order Details Modal */}
       {selectedOrder && (
-        <div className="modal-overlay" onClick={closeModal}>
-          <div className="modal-content" onClick={e => e.stopPropagation()}>
+        <div className="modal-overlay visit-overlay" onClick={closeModal}>
+          <div className="modal-content" role="dialog" aria-modal="true" aria-labelledby="visit-title" onClick={e => e.stopPropagation()}>
             <div className="modal-header">
-              <h2>Visit Details</h2>
-              <button className="close-btn" onClick={closeModal}><X size={20} /></button>
+              <h2 id="visit-title">Visit Details</h2>
+              <button className="close-btn" aria-label="Close visit details" onClick={closeModal}><X size={20} /></button>
             </div>
             
             <div className="modal-body">
               <div className="patient-summary" style={{ position: 'relative' }}>
-                <div style={{ position: 'absolute', top: 0, right: 0, display: 'flex', gap: '8px' }}>
+                <div className="visit-actions">
                   {role === 'admin' && (
                     <button 
                       className="btn btn-sm btn-outline" 
@@ -1406,7 +1406,7 @@ export default function DashboardPage() {
                 </div>
                 
                 {isEditing ? (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '30px' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
                       <div>
                         <label className="text-muted" style={{ fontSize: '0.8rem' }}>Name</label>
@@ -1467,7 +1467,7 @@ export default function DashboardPage() {
                   </div>
                 ) : (
                   <>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginTop: role === 'admin' ? '30px' : '0' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                       <div>
                         <h3 style={{ marginBottom: '4px' }}>{selectedOrder.patients?.name || 'Unknown'}</h3>
                         <p className="text-muted" style={{ marginBottom: '4px' }}>

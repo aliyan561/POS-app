@@ -957,3 +957,43 @@
 .reporting-editor strong { color: var(--primary); }
 .reporting-editor input { display: block; margin-top: 0.25rem; padding: 0.45rem; }
 .reporting-editor .btn { padding: 0.4rem 0.6rem; }
+
+@media screen {
+  .main-content:has(.visit-overlay) {
+    overflow-y: hidden;
+  }
+
+  .dashboard-layout .visit-overlay {
+    height: 100dvh;
+    padding: 1rem;
+    overflow: hidden;
+    overscroll-behavior: contain;
+  }
+
+  .visit-overlay > .modal-content {
+    display: flex;
+    flex-direction: column;
+    max-height: 100%;
+    width: 100%;
+    margin: 0;
+  }
+
+  .visit-overlay .modal-header {
+    flex: none;
+  }
+
+  .visit-overlay .modal-body {
+    flex: 0 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    overflow-wrap: anywhere;
+  }
+
+  .visit-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-bottom: 1rem;
+  }
+}
