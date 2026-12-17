@@ -7,18 +7,33 @@ const displayFormat = new Intl.DateTimeFormat('en-GB', {
   hour: 'numeric', minute: '2-digit', hour12: true,
 });
 
+export function localTimeInput(timestamp) {
+  if (!timestamp) return '';
+  return inputFormat.format(new Date(timestamp)).replace(' ', 'T');
+}
+
 export function collectionNow() {
-  return inputFormat.format(new Date()).replace(' ', 'T');
+  return localTimeInput(new Date());
+}
+
+export function reportingTimestamp(value) {
+  if (!value) return null;
+  const date = new Date(value + '+05:00');
+  return Number.isFinite(date.getTime()) ? date.toISOString() : null;
 }
 
 export function collectionTimestamp(value) {
-  if (!value) return null;
-  const date = new Date(value + '+05:00');
-  return Number.isFinite(date.getTime()) && date <= new Date() ? date.toISOString() : null;
+  const timestamp = reportingTimestamp(value);
+  return timestamp && Date.parse(timestamp) <= Date.now() ? timestamp : null;
+}
+
+export function reportingDate(item) {
+  if (item.reporting_at) return displayFormat.format(new Date(item.reporting_at));
+  return item.is_lab || item.unit_discount_pkr != null ? 'Pending' : '';
 }
 
 export function sampleDetails(timestamp) {
-  return timestamp ? `Sample received: ${displayFormat.format(new Date(timestamp))}` : '';
+  return timestamp ? `Collection Date & Time: ${displayFormat.format(new Date(timestamp))}` : '';
 }
 
 export function discountDetails(item) {

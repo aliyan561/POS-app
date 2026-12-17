@@ -1,4 +1,6 @@
-import { discountDetails, sampleDetails } from '../utils/lab';
+import { readVisits, visitDetails, withVisitDetails } from '../utils/visits';
+import { ReportingLine, ReportingEditor } from '../components/ReportingTime';
+import { discountDetails, sampleDetails, reportingDate } from '../utils/lab';
 import { useState, useEffect, useMemo, Fragment } from 'react';
 import { supabase } from '../supabase';
 import { TrendingUp, Users, Calendar, Search, X, Filter, Edit, Check, Printer, FileText, Tag } from 'lucide-react';
@@ -20,10 +22,10 @@ async function loadDailyClosing() {
   const pageSize = 500;
 
   for (let offset = 0; ; offset += pageSize) {
-    const { data, error } = await supabase.from('orders')
-      .select('id, order_date, final_total_pkr, paid_amount_pkr, payment_method, patients(name, mr_number)')
+    const { data, error } = await readVisits(fields => supabase.from('orders')
+      .select(`${fields} id, order_date, final_total_pkr, paid_amount_pkr, payment_method, patients(name, mr_number)`)
       .order('id')
-      .range(offset, offset + pageSize - 1);
+      .range(offset, offset + pageSize - 1));
     if (error) {
       console.error('Error loading daily closing:', error);
       return { error: true };
@@ -46,7 +48,7 @@ async function loadDailyClosing() {
       if (due > 0) {
         totals.dueOrders.push({
           id: order.id,
-          name: order.patients?.name || 'Unknown patient',
+          name: withVisitDetails(order).patients?.name || 'Unknown patient',
           mrNumber: order.patients?.mr_number,
           total,
           paid,
@@ -163,9 +165,10 @@ export default function DashboardPage() {
     let ordersError = null;
     let includeSampleTime = true;
     for (let offset = 0; ; offset += pageSize) {
-      const { data, error } = await supabase
+      const { data, error } = await readVisits(fields => supabase
         .from('orders')
         .select(`
+        ${fields}
         id,
         ${includeSampleTime ? 'sample_collected_at,' : ''}
         order_date,
@@ -178,6 +181,8 @@ export default function DashboardPage() {
         patients (
           id,
           mr_number,
+          salutation,
+          hospital,
           name,
           phone_number,
           visit_description,
@@ -201,7 +206,7 @@ export default function DashboardPage() {
         `)
         .order('order_date', { ascending: false })
         .order('id', { ascending: false })
-        .range(offset, offset + pageSize - 1);
+        .range(offset, offset + pageSize - 1));
       // Older installations can still read normal bookings before the lab migration.
       if (offset === 0 && includeSampleTime && error?.message?.includes('sample_collected_at')) {
         includeSampleTime = false;
@@ -209,7 +214,7 @@ export default function DashboardPage() {
         continue;
       }
       if (error) { ordersError = error; break; }
-      ordersData.push(...(data || []));
+      ordersData.push(...(data || []).map(withVisitDetails));
       if (!data || data.length < pageSize) break;
     }
 
@@ -351,7 +356,9 @@ export default function DashboardPage() {
       console.error("Error fetching order items:", error);
       setOrderItems([]);
     } else if (data) {
-      setOrderItems(data);
+      setOrderItems(data.map(item => ({
+        ...item, is_lab: labServices.has(item.service_id) || item.unit_discount_pkr != null || !!item.reporting_at,
+      })));
     }
 
     if (!closing?.setupRequired) {
@@ -378,9 +385,9 @@ export default function DashboardPage() {
       setPaymentError('Payment setup is needed before receiving balances.');
       return;
     }
-    const { data, error } = await supabase.from('orders')
-      .select('id, final_total_pkr, paid_amount_pkr, patients(name, mr_number)')
-      .eq('id', order.id).single();
+    const { data, error } = await readVisits(fields => supabase.from('orders')
+      .select(`${fields} id, final_total_pkr, paid_amount_pkr, patients(name, mr_number)`)
+      .eq('id', order.id).single());
     if (error) {
       setPaymentError('Could not load the latest balance. Please refresh and try again.');
       return;
@@ -394,7 +401,7 @@ export default function DashboardPage() {
       return;
     }
     closeModal();
-    setPaymentOrder({ id: data.id, name: data.patients?.name || order.name,
+    setPaymentOrder({ id: data.id, name: withVisitDetails(data).patients?.name || order.name,
       mrNumber: data.patients?.mr_number, total, paid, due });
     setPaymentAmount(String(due));
     setPaymentMethod('Cash');
@@ -458,6 +465,7 @@ export default function DashboardPage() {
       };
 
       const orderUpdate = {
+        visit_details: { ...visitDetails(selectedOrder.patients), ...patientUpdate },
         final_total_pkr: newTotal,
         // Legacy NULL means fully paid; keep it unless a payment is entered.
         ...(selectedOrder.paid_amount_pkr != null || editForm.paid_amount_pkr !== ''
@@ -469,45 +477,18 @@ export default function DashboardPage() {
         reporting_cost_pkr: editForm.reporting_cost_pkr
       };
 
-      const { error: patientError } = await supabase
-        .from('patients')
-        .update(patientUpdate)
-        .eq('id', selectedOrder.patients.id);
-        
-      if (patientError) throw patientError;
-
       const { error: orderError } = await supabase
         .from('orders')
         .update(orderUpdate)
-        .eq('id', selectedOrder.id);
-        
+        .eq('id', selectedOrder.id).select('id').single();
+
       if (orderError) throw orderError;
       
-      // Update local state
-      setAllOrders(prev => prev.map(o => {
-        if (o.id === selectedOrder.id) {
-          return {
-            ...o,
-            ...orderUpdate,
-            patients: {
-              ...o.patients,
-              ...patientUpdate
-            }
-          };
-        }
-        return o;
-      }));
-      
-      // Update selected order view
-      setSelectedOrder(prev => ({
-        ...prev,
-        ...orderUpdate,
-        patients: {
-          ...prev.patients,
-          ...patientUpdate
-        }
-      }));
-      
+      const applyEdit = order => order?.id === selectedOrder.id
+        ? withVisitDetails({ ...order, ...orderUpdate })
+        : order;
+      setAllOrders(prev => prev.map(applyEdit));
+      setSelectedOrder(applyEdit);
       setIsEditing(false);
       setClosing(await loadDailyClosing());
     } catch (err) {
@@ -542,24 +523,19 @@ export default function DashboardPage() {
   };
 
   const handleReportingSave = async (newReporting) => {
-    if (!selectedOrder?.patients?.id) return;
+    if (!selectedOrder?.patients || newReporting === (selectedOrder.patients.reporting ?? '')) return;
+    const details = { ...visitDetails(selectedOrder.patients), reporting: newReporting };
     try {
-      const { error } = await supabase
-        .from('patients')
-        .update({ reporting: newReporting })
-        .eq('id', selectedOrder.patients.id);
+      const { error } = await supabase.from('orders')
+        .update({ visit_details: details })
+        .eq('id', selectedOrder.id).select('id').single();
       if (error) throw error;
-      
-      setAllOrders(prev => prev.map(o => {
-        if (o.id === selectedOrder.id) {
-          return { ...o, patients: { ...o.patients, reporting: newReporting } };
-        }
-        return o;
-      }));
-      setSelectedOrder(prev => ({
-        ...prev,
-        patients: { ...prev.patients, reporting: newReporting }
-      }));
+
+      const applyNotes = order => order?.id === selectedOrder.id
+        ? withVisitDetails({ ...order, visit_details: details })
+        : order;
+      setAllOrders(prev => prev.map(applyNotes));
+      setSelectedOrder(applyNotes);
     } catch (err) {
       console.error("Failed to save reporting:", err);
       alert("Failed to save reporting text.");
@@ -594,6 +570,7 @@ export default function DashboardPage() {
       
       const escapeHtml = (str) => str ? String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/\n/g, '<br>') : '';
 
+      const showReporting = orderItems.some(item => item.is_lab);
       let servicesRows = '';
       if (orderItems && orderItems.length > 0) {
         orderItems.forEach((item, idx) => {
@@ -605,6 +582,7 @@ export default function DashboardPage() {
           servicesRows += `<tr>
             <td style="padding: 10px 14px; border-bottom: 1px solid #e2e8f0; font-size: 13px;">${idx + 1}</td>
             <td style="padding: 10px 14px; border-bottom: 1px solid #e2e8f0; font-size: 13px; font-weight: 500;">${escapeHtml([serviceName, discountDetails(item)].filter(Boolean).join('\n'))}</td>
+            ${showReporting ? `<td style="padding: 10px 14px; border-bottom: 1px solid #e2e8f0; font-size: 12px; white-space: nowrap;">${escapeHtml(reportingDate(item) || '—')}</td>` : ''}
             <td style="padding: 10px 14px; border-bottom: 1px solid #e2e8f0; text-align: center; font-size: 13px;">${qty}</td>
             <td style="padding: 10px 14px; border-bottom: 1px solid #e2e8f0; text-align: right; font-size: 13px; font-weight: 600;">Rs ${lineTotal.toLocaleString()}</td>
           </tr>`;
@@ -706,7 +684,8 @@ export default function DashboardPage() {
             <thead>
               <tr style="background: #f1f5f9;">
                 <th style="padding: 10px 14px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: #475569; font-weight: 700; text-align: left; border-bottom: 2px solid #cbd5e1;">#</th>
-                <th style="padding: 10px 14px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: #475569; font-weight: 700; text-align: left; border-bottom: 2px solid #cbd5e1;">Service</th>
+                <th style="padding: 10px 14px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: #475569; font-weight: 700; text-align: left; border-bottom: 2px solid #cbd5e1;">${showReporting ? 'Test / Service' : 'Service'}</th>
+                ${showReporting ? '<th style="padding: 10px 14px; font-size: 11px; text-transform: uppercase; color: #475569; text-align: left; border-bottom: 2px solid #cbd5e1; white-space: nowrap;">Reporting Date &amp; Time</th>' : ''}
                 <th style="padding: 10px 14px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: #475569; font-weight: 700; text-align: center; border-bottom: 2px solid #cbd5e1;">Qty</th>
                 <th style="padding: 10px 14px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: #475569; font-weight: 700; text-align: right; border-bottom: 2px solid #cbd5e1;">Amount (PKR)</th>
               </tr>
@@ -1532,11 +1511,11 @@ export default function DashboardPage() {
                         onChange={e => setEditForm({...editForm, reporting: e.target.value})}
                         onBlur={() => handleReportingSave(editForm.reporting)}
                         rows="3"
-                        placeholder="Enter reporting notes for this patient..."
+                        placeholder="Enter reporting notes for this visit..."
                         style={{ fontSize: '0.875rem', resize: 'vertical' }}
                       />
                       <span className="text-muted" style={{ fontSize: '0.72rem', display: 'block', marginTop: '3px' }}>
-                        Reporting auto-saves when you click outside this box.
+                        Notes auto-save for this visit only when you leave this box.
                       </span>
                     </div>
                   </>
@@ -1553,12 +1532,19 @@ export default function DashboardPage() {
                 ) : (
                   <ul className="items-ul">
                     {orderItems.map((item, idx) => (
-                      <li key={idx} className="item-li">
+                      <li key={item.id ?? idx} className="item-li">
                         <div className="item-li-info">
                           <span className="item-li-name">{item.services.service_name}<small style={{ display: 'block', whiteSpace: 'pre-line' }}>{discountDetails(item)}</small></span>
                           <span className="item-li-qty">x{item.quantity}</span>
                         </div>
                         <span className="item-li-price">Rs {(item.unit_price_pkr ?? item.services.price_pkr) * item.quantity}</span>
+                        {item.is_lab && (
+                          <ReportingEditor item={item} order={selectedOrder}
+                            editable={role === 'admin' || role === 'receptionist'}
+                            onSaved={timestamp => setOrderItems(rows => rows.map(row =>
+                              row === item ? { ...row, reporting_at: timestamp } : row
+                            ))} />
+                        )}
                       </li>
                     ))}
                   </ul>
@@ -1678,6 +1664,7 @@ export default function DashboardPage() {
                 )}
                 {selectedOrder.patients?.referred_by && <p><strong>Referred by:</strong> {selectedOrder.patients.referred_by}</p>}
                 {selectedOrder.patients?.phone_number && <p><strong>Phone:</strong> {selectedOrder.patients.phone_number}</p>}
+                {selectedOrder.patients?.hospital && <p><strong>Hospital:</strong> {selectedOrder.patients.hospital}</p>}
                 {selectedOrder.patients?.department && <p><strong>Dept:</strong> {selectedOrder.patients.department}</p>}
               </div>
               <table className="receipt-items">
@@ -1691,7 +1678,7 @@ export default function DashboardPage() {
                 <tbody>
                   {orderItems.map((item, idx) => (
                     <tr key={idx}>
-                      <td>{item.services.service_name}<div style={{ whiteSpace: 'pre-line', fontSize: '12px' }}>{discountDetails(item)}</div></td>
+                      <td>{item.services.service_name}<div style={{ whiteSpace: 'pre-line', fontSize: '12px' }}>{discountDetails(item)}</div><ReportingLine item={item} /></td>
                       <td>{item.quantity}</td>
                       <td>Rs {(item.unit_price_pkr ?? item.services.price_pkr) * item.quantity}</td>
                     </tr>
@@ -1731,7 +1718,7 @@ export default function DashboardPage() {
                 <p>{Number(selectedOrder.final_total_pkr) > Number(selectedOrder.paid_amount_pkr ?? selectedOrder.final_total_pkr) ? 'Payable (balance due)' : 'Balance due'}: <span>Rs {Number(selectedOrder.final_total_pkr) - Number(selectedOrder.paid_amount_pkr ?? selectedOrder.final_total_pkr)}</span></p>
               </div>
               <div className="receipt-footer">
-                <p>Please collect your reports between 3:30 PM to 5:30 PM on reporting date</p>
+                {!orderItems.some(item => item.is_lab) && <p>Please collect your reports between 3:30 PM to 5:30 PM on reporting date</p>}
                 <p>We wish you good health</p>
                 <div style={{ borderTop: '1px dashed #000', margin: '15px 0' }}></div>
                 <p style={{ textAlign: 'center', fontSize: '11px', lineHeight: '1.4' }}>Address: RC 8-5-2, Mohanlal Bhagwandas Building, Civil Hospital Road, Off M.A. Jinnah Road, Karachi</p>
@@ -1753,6 +1740,7 @@ export default function DashboardPage() {
                 <p><strong>Patient:</strong> {selectedOrder.patients?.name || 'N/A'}</p>
                 {selectedOrder.patients?.age && <p><strong>Age:</strong> {selectedOrder.patients.age}</p>}
                 {selectedOrder.patients?.referred_by && <p><strong>Referred by:</strong> {selectedOrder.patients.referred_by}</p>}
+                {selectedOrder.patients?.hospital && <p><strong>Hospital:</strong> {selectedOrder.patients.hospital}</p>}
                 {selectedOrder.patients?.department && <p><strong>Dept:</strong> {selectedOrder.patients.department}</p>}
               </div>
               <table className="receipt-items">
@@ -1765,7 +1753,7 @@ export default function DashboardPage() {
                 <tbody>
                   {orderItems.map((item, idx) => (
                     <tr key={idx}>
-                      <td>{item.services.service_name}</td>
+                      <td>{item.services.service_name}<ReportingLine item={item} /></td>
                       <td>{item.quantity}</td>
                     </tr>
                   ))}

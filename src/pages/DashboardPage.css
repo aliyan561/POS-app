@@ -942,3 +942,18 @@
 }
 
 .lab-summary strong { color: var(--primary); }
+
+.services-list .item-li { flex-wrap: wrap; gap: 0.5rem; }
+.services-list .item-li-info { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.reporting-editor {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  font-size: 0.85rem;
+}
+.reporting-editor span { flex: 1; }
+.reporting-editor strong { color: var(--primary); }
+.reporting-editor input { display: block; margin-top: 0.25rem; padding: 0.45rem; }
+.reporting-editor .btn { padding: 0.4rem 0.6rem; }

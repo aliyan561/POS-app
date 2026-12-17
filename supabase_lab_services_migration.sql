@@ -8,6 +8,7 @@ alter table public.orders
   add column if not exists sample_collected_at timestamptz;
 
 alter table public.order_items
+  add column if not exists reporting_at timestamptz,
   add column if not exists unit_discount_pkr integer check (unit_discount_pkr >= 0),
   add column if not exists unit_price_pkr integer check (unit_price_pkr >= 0);
 

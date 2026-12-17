@@ -1,5 +1,7 @@
+import { visitDetails } from '../utils/visits';
+import { ReportingLine } from '../components/ReportingTime';
 import TestDiscount from '../components/TestDiscount';
-import { collectionNow, collectionTimestamp, sampleDetails, discountDetails, unitDiscount } from '../utils/lab';
+import { collectionNow, collectionTimestamp, reportingTimestamp, sampleDetails, discountDetails, unitDiscount } from '../utils/lab';
 import { useState, useEffect, useRef } from 'react';
 import { supabase } from '../supabase';
 import { Plus, Minus, Trash2, Printer, Edit2, X, ChevronRight, Search, CreditCard, Banknote, Tag } from 'lucide-react';
@@ -15,11 +17,16 @@ export default function PosPage() {
   const [labMode, setLabMode] = useState(false);
   const [collectionTime, setCollectionTime] = useState('');
   const basket = basketItems.map(item => ({
-    ...item, unit_discount_pkr: item.is_lab ? unitDiscount(item) : 0,
+    ...item,
+    reporting_at: item.is_lab ? reportingTimestamp(item.reportingTime) : null,
+    unit_discount_pkr: item.is_lab ? unitDiscount(item) : 0,
   }));
   const hasLab = basket.some(item => item.is_lab);
   const collectedAt = hasLab ? collectionTimestamp(collectionTime) : null;
-  const validItems = basket.every(item => Number.isFinite(item.unit_discount_pkr)) && (!hasLab || !!collectedAt);
+  const validItems = basket.every(item => !item.is_lab || (
+    Number.isFinite(item.unit_discount_pkr) && collectedAt && item.reporting_at &&
+    Date.parse(item.reporting_at) >= Date.parse(collectedAt)
+  ));
   const [patient, setPatient] = useState({ salutation: '', name: '', phone_number: '', visit_description: '', age: '', gender: '', referred_by: '', hospital: '', department: '', film: false, image: false, report: false, history: '' });
   const [selectedPatient, setSelectedPatient] = useState(null);
   const [patientSearchMode, setPatientSearchMode] = useState('mr');
@@ -82,14 +89,18 @@ export default function PosPage() {
     }
     setIsSearchingPatients(true);
     try {
-      let query = supabase.from('patients').select('*');
+      let query = supabase.from('patients').select('*, orders(visit_details)')
+        .order('order_date', { referencedTable: 'orders', ascending: false })
+        .limit(1, { referencedTable: 'orders' });
       query = patientSearchMode === 'mr'
         ? query.eq('mr_number', mr)
         : query.in('phone_number', [phone, phone.slice(0, 4) + '-' + phone.slice(4), '+92' + phone.slice(1), '92' + phone.slice(1)]);
       const { data, error } = await query.order('mr_number', { ascending: false }).limit(50);
       if (request !== patientSearchRequest.current) return;
       if (error) throw error;
-      setPatientResults(data || []);
+      setPatientResults((data || []).map(({ orders, ...record }) => ({
+        ...record, ...visitDetails(orders?.[0]?.visit_details || {}),
+      })));
       setPatientSearchMessage(data?.length ? 'Select a patient below to load their details.' : 'No patient found. You can enter a new patient below.');
     } catch {
       if (request === patientSearchRequest.current) setPatientSearchMessage('Patient search failed. Please try again.');
@@ -218,6 +229,10 @@ export default function PosPage() {
     setSubTypeModalOpen(false); // Close modal if open
   };
 
+  const updateLabItem = (id, changes) => {
+    setBasket(prev => prev.map(item => item.id === id ? { ...item, ...changes } : item));
+  };
+
   const updateQuantity = (id, delta) => {
     setBasket(prev => prev.map(item => {
       if (item.id === id) {
@@ -333,6 +348,20 @@ export default function PosPage() {
     setIsSubmitting(true);
 
     try {
+      // Verify storage before inserting a patient, including on normal bookings.
+      const { error: setupError } = await supabase.from('orders')
+        .select('visit_details', { head: true }).limit(1);
+      if (setupError) {
+        alert('Visit storage unavailable. Check the connection and run supabase_visit_details_migration.sql before booking.');
+        return;
+      }
+      if (hasLab) {
+        const { error } = await supabase.from('order_items').select('reporting_at', { head: true }).limit(1);
+        if (error) {
+          alert('Cannot verify reporting time storage. Check the connection and lab migration before booking.');
+          return;
+        }
+      }
       const patientPayload = {
           salutation: patient.salutation || null,
           name: patient.name,
@@ -348,17 +377,20 @@ export default function PosPage() {
           report: patient.report,
           history: patient.history || null
       };
-      const patientQuery = selectedPatient
-        ? supabase.from('patients').update(patientPayload).eq('id', selectedPatient.id)
-        : supabase.from('patients').insert([patientPayload]);
-      const { data: patientData, error: patientError } = await patientQuery.select().single();
-
-      if (patientError) throw patientError;
+      // A repeat visit never updates or replaces the shared MR record.
+      let patientData = selectedPatient;
+      if (!patientData) {
+        const { data, error } = await supabase.from('patients')
+          .insert([patientPayload]).select('id, mr_number').single();
+        if (error) throw error;
+        patientData = data;
+      }
 
       const { data: orderData, error: orderError } = await supabase
         .from('orders')
         .insert([{
           patient_id: patientData.id,
+          visit_details: { ...patientPayload, reporting: '' },
           ...(hasLab && { sample_collected_at: collectedAt }),
           discount_applied_pkr: Math.round(discountAmount),
           final_total_pkr: finalTotal,
@@ -375,6 +407,7 @@ export default function PosPage() {
         service_id: item.id,
         quantity: item.quantity,
         ...(item.is_lab && {
+          reporting_at: item.reporting_at,
           unit_price_pkr: Number(item.price_pkr),
           unit_discount_pkr: item.unit_discount_pkr,
         }),
@@ -442,7 +475,7 @@ export default function PosPage() {
                   <tbody>
                     {basket.map((item, idx) => (
                       <tr key={idx}>
-                        <td>{item.service_name}<div style={{ whiteSpace: 'pre-line', fontSize: '12px' }}>{discountDetails(item)}</div></td>
+                        <td>{item.service_name}<div style={{ whiteSpace: 'pre-line', fontSize: '12px' }}>{discountDetails(item)}</div><ReportingLine item={item} /></td>
                         <td>{item.quantity}</td>
                         <td>Rs {Number(item.price_pkr) * item.quantity}</td>
                       </tr>
@@ -483,7 +516,7 @@ export default function PosPage() {
                   <p><strong>Payment:</strong> <span>{paymentMethod}</span></p>
                 </div>
                 <div className="receipt-footer">
-                  <p>Please collect your reports between 3:30 PM to 5:30 PM on reporting date</p>
+                  {!hasLab && <p>Please collect your reports between 3:30 PM to 5:30 PM on reporting date</p>}
                   <p>We wish you good health</p>
                   <div style={{ borderTop: '1px dashed #000', margin: '15px 0' }}></div>
                   <p style={{ textAlign: 'center', fontSize: '11px', lineHeight: '1.4' }}>Address: RC 8-5-2, Mohanlal Bhagwandas Building, Civil Hospital Road, Off M.A. Jinnah Road, Karachi</p>
@@ -524,7 +557,7 @@ export default function PosPage() {
                   <tbody>
                     {basket.map((item, idx) => (
                       <tr key={idx}>
-                        <td>{item.service_name}</td>
+                        <td>{item.service_name}<ReportingLine item={item} /></td>
                         <td>{item.quantity}</td>
                       </tr>
                     ))}
@@ -924,16 +957,28 @@ export default function PosPage() {
                     <button className="qty-btn" onClick={() => updateQuantity(item.id, 1)}><Plus size={14}/></button>
                     <button className="delete-btn" onClick={() => removeFromBasket(item.id)}><Trash2 size={16}/></button>
                   </div>
-                  {item.is_lab && <TestDiscount item={item} onChange={changes =>
-                    setBasket(prev => prev.map(row => row.id === item.id ? { ...row, ...changes } : row))
-                  } />}
+                  {item.is_lab && (
+                    <>
+                      <TestDiscount item={item} onChange={changes => updateLabItem(item.id, changes)} />
+                      <label className="test-reporting-time">
+                        Reporting Date &amp; Time *
+                        <input type="datetime-local" className="form-control" required
+                          aria-label={`Reporting Date & Time for ${item.service_name}`}
+                          value={item.reportingTime || ''} min={collectionTime || undefined}
+                          disabled={isSubmitting}
+                          onChange={e => updateLabItem(item.id, { reportingTime: e.target.value })} />
+                        {collectedAt && item.reporting_at && Date.parse(item.reporting_at) < Date.parse(collectedAt) &&
+                          <small role="alert">Reporting cannot be before collection.</small>}
+                      </label>
+                    </>
+                  )}
                 </div>
               ))
             )}
           </div>
           {hasLab && (
             <div className="collection-time">
-              <label className="form-label" htmlFor="collection-time">Reporting time · Sample received *</label>
+              <label className="form-label" htmlFor="collection-time">Collection Date & Time *</label>
               <div>
                 <input id="collection-time" type="datetime-local" required className="form-control"
                   value={collectionTime} onChange={e => setCollectionTime(e.target.value)}
@@ -1020,8 +1065,9 @@ export default function PosPage() {
               <span>{validPayment ? `Rs ${balance}` : '—'}</span>
             </div>
             {!validPayment && <p role="alert">Enter a whole rupee amount between Rs 0 and Rs {finalTotal}.</p>}
+            {hasLab && !validItems && <small role="status">Check the collection time and each test’s reporting time and discount.</small>}
             <button
-              className="btn btn-primary checkout-btn" 
+              className="btn btn-primary checkout-btn"
               onClick={handleCheckout}
               disabled={isSubmitting || basket.length === 0 || !patient.name || !validItems || !validPayment}
             >

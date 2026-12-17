@@ -1,3 +1,4 @@
+import { readVisits, withVisitDetails } from '../utils/visits';
 import { useState, useEffect, useMemo } from 'react';
 import { supabase } from '../supabase';
 import { Users, TrendingUp, Calendar, X, Trophy, Search, ChevronRight, Award } from 'lucide-react';
@@ -53,9 +54,10 @@ export default function ReferredByPage() {
 
   async function fetchData() {
     setIsLoading(true);
-    const { data, error } = await supabase
+    const { data, error } = await readVisits(fields => supabase
       .from('orders')
       .select(`
+        ${fields}
         id,
         order_date,
         final_total_pkr,
@@ -68,10 +70,10 @@ export default function ReferredByPage() {
           referred_by
         )
       `)
-      .order('order_date', { ascending: false });
+      .order('order_date', { ascending: false }));
 
     if (error) console.error('Error fetching data:', error);
-    else if (data) setAllOrders(data);
+    else if (data) setAllOrders(data.map(withVisitDetails));
     setIsLoading(false);
   }
 
