@@ -114,6 +114,7 @@ export default function DashboardPage() {
   // Modal state
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [orderItems, setOrderItems] = useState([]);
+  const showReporting = orderItems.some(item => item.is_lab);
   const [paymentHistory, setPaymentHistory] = useState([]);
   const [isModalLoading, setIsModalLoading] = useState(false);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
@@ -238,10 +239,10 @@ export default function DashboardPage() {
 
   function labSummary(order) {
     const names = order.order_items.map(item => labServices.get(item.service_id)).filter(Boolean);
-    if (!names.length && !order.sample_collected_at) return null;
+    if (!names.length) return null;
     return (
       <div className="lab-summary">
-        <strong>{names.join(', ') || 'Lab booking'}</strong>
+        <strong>{names.join(', ')}</strong>
         <div>{sampleDetails(order.sample_collected_at) || 'Sample time not recorded'}</div>
       </div>
     );
@@ -249,7 +250,7 @@ export default function DashboardPage() {
 
   const filteredOrders = useMemo(() => {
     return allOrders.filter(order => {
-      if (labOnly && !order.sample_collected_at && !order.order_items.some(item => labServices.has(item.service_id))) return false;
+      if (labOnly && !order.order_items.some(item => labServices.has(item.service_id))) return false;
       const orderDate = parseISO(order.order_date);
       
       // 1. Apply Date Filter
@@ -347,6 +348,7 @@ export default function DashboardPage() {
         *,
         services (
           service_name,
+          is_lab,
           price_pkr
         )
       `)
@@ -357,7 +359,7 @@ export default function DashboardPage() {
       setOrderItems([]);
     } else if (data) {
       setOrderItems(data.map(item => ({
-        ...item, is_lab: labServices.has(item.service_id) || item.unit_discount_pkr != null || !!item.reporting_at,
+        ...item, is_lab: item.services?.is_lab === true,
       })));
     }
 
@@ -570,7 +572,6 @@ export default function DashboardPage() {
       
       const escapeHtml = (str) => str ? String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/\n/g, '<br>') : '';
 
-      const showReporting = orderItems.some(item => item.is_lab);
       let servicesRows = '';
       if (orderItems && orderItems.length > 0) {
         orderItems.forEach((item, idx) => {
@@ -582,7 +583,7 @@ export default function DashboardPage() {
           servicesRows += `<tr>
             <td style="padding: 10px 14px; border-bottom: 1px solid #e2e8f0; font-size: 13px;">${idx + 1}</td>
             <td style="padding: 10px 14px; border-bottom: 1px solid #e2e8f0; font-size: 13px; font-weight: 500;">${escapeHtml([serviceName, discountDetails(item)].filter(Boolean).join('\n'))}</td>
-            ${showReporting ? `<td style="padding: 10px 14px; border-bottom: 1px solid #e2e8f0; font-size: 12px; white-space: nowrap;">${escapeHtml(reportingDate(item) || '—')}</td>` : ''}
+            ${showReporting ? `<td style="padding: 10px 14px; border-bottom: 1px solid #e2e8f0; font-size: 12px; white-space: nowrap;">${escapeHtml(reportingDate(item))}</td>` : ''}
             <td style="padding: 10px 14px; border-bottom: 1px solid #e2e8f0; text-align: center; font-size: 13px;">${qty}</td>
             <td style="padding: 10px 14px; border-bottom: 1px solid #e2e8f0; text-align: right; font-size: 13px; font-weight: 600;">Rs ${lineTotal.toLocaleString()}</td>
           </tr>`;
@@ -610,7 +611,7 @@ export default function DashboardPage() {
           <p style="font-size: 12px; color: #64748b; margin: 0 0 12px 0; line-height: 1.4;">0314-1117447 &bull; Civil Hospital Road, Off M.A. Jinnah Road, Karachi</p>
           <div style="display: inline-block; background: #eff6ff; border: 1px solid #bfdbfe; padding: 6px 18px; border-radius: 20px; font-size: 12px; color: #1e40af; font-weight: 600;">
             ${receiptId} &nbsp;&bull;&nbsp; ${orderDate}
-            ${selectedOrder.sample_collected_at ? '<br>' + escapeHtml(sampleDetails(selectedOrder.sample_collected_at)) : ''}
+            ${showReporting && selectedOrder.sample_collected_at ? '<br>' + escapeHtml(sampleDetails(selectedOrder.sample_collected_at)) : ''}
           </div>
         </div>
 
@@ -1524,7 +1525,7 @@ export default function DashboardPage() {
 
               <div className="services-list">
                 <h4>Services Rendered</h4>
-                {selectedOrder.sample_collected_at && <p>{sampleDetails(selectedOrder.sample_collected_at)}</p>}
+                {showReporting && selectedOrder.sample_collected_at && <p>{sampleDetails(selectedOrder.sample_collected_at)}</p>}
                 {isModalLoading ? (
                   <p className="text-muted text-center py-4">Loading services...</p>
                 ) : orderItems.length === 0 ? (
@@ -1652,7 +1653,7 @@ export default function DashboardPage() {
                 <p><strong>Customer Slip</strong></p>
               </div>
               <div className="receipt-details">
-                {selectedOrder.sample_collected_at && <p><strong>{sampleDetails(selectedOrder.sample_collected_at)}</strong></p>}
+                {showReporting && selectedOrder.sample_collected_at && <p><strong>{sampleDetails(selectedOrder.sample_collected_at)}</strong></p>}
                 <p><strong>MR #:</strong> {selectedOrder.patients?.mr_number ? `MR-${selectedOrder.patients.mr_number}` : 'N/A'}</p>
                 <p><strong>Date:</strong> {format(parseISO(selectedOrder.order_date), 'MMM dd, yyyy - hh:mm a')}</p>
                 <p><strong>Patient:</strong> {selectedOrder.patients?.name || 'N/A'}</p>
@@ -1718,7 +1719,6 @@ export default function DashboardPage() {
                 <p>{Number(selectedOrder.final_total_pkr) > Number(selectedOrder.paid_amount_pkr ?? selectedOrder.final_total_pkr) ? 'Payable (balance due)' : 'Balance due'}: <span>Rs {Number(selectedOrder.final_total_pkr) - Number(selectedOrder.paid_amount_pkr ?? selectedOrder.final_total_pkr)}</span></p>
               </div>
               <div className="receipt-footer">
-                {!orderItems.some(item => item.is_lab) && <p>Please collect your reports between 3:30 PM to 5:30 PM on reporting date</p>}
                 <p>We wish you good health</p>
                 <div style={{ borderTop: '1px dashed #000', margin: '15px 0' }}></div>
                 <p style={{ textAlign: 'center', fontSize: '11px', lineHeight: '1.4' }}>Address: RC 8-5-2, Mohanlal Bhagwandas Building, Civil Hospital Road, Off M.A. Jinnah Road, Karachi</p>
@@ -1734,7 +1734,7 @@ export default function DashboardPage() {
                 <p><strong>PDC Slip</strong></p>
               </div>
               <div className="receipt-details">
-                {selectedOrder.sample_collected_at && <p><strong>{sampleDetails(selectedOrder.sample_collected_at)}</strong></p>}
+                {showReporting && selectedOrder.sample_collected_at && <p><strong>{sampleDetails(selectedOrder.sample_collected_at)}</strong></p>}
                 <p><strong>MR #:</strong> {selectedOrder.patients?.mr_number ? `MR-${selectedOrder.patients.mr_number}` : 'N/A'}</p>
                 <p><strong>Date:</strong> {format(parseISO(selectedOrder.order_date), 'MMM dd, yyyy - hh:mm a')}</p>
                 <p><strong>Patient:</strong> {selectedOrder.patients?.name || 'N/A'}</p>

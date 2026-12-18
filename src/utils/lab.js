@@ -28,8 +28,8 @@ export function collectionTimestamp(value) {
 }
 
 export function reportingDate(item) {
-  if (item.reporting_at) return displayFormat.format(new Date(item.reporting_at));
-  return item.is_lab || item.unit_discount_pkr != null ? 'Pending' : '';
+  if (!item.is_lab) return '';
+  return item.reporting_at ? displayFormat.format(new Date(item.reporting_at)) : 'Pending';
 }
 
 export function sampleDetails(timestamp) {
